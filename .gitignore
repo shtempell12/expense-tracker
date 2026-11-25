@@ -1,0 +1,15 @@
+# binaries
+/hello/hello
+/gateway/gateway
+/ledger/ledger
+/ledger/cmd/ledger/ledger
+*.exe
+*.out
+
+# env
+.env
+
+# local
+.DS_Store
+.idea/
+.vscode/
