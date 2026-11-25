@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 	"time"
 )
 
@@ -32,22 +33,24 @@ var (
 // now вынесен в переменную, чтобы в тестах можно было подменить время.
 var now = time.Now
 
-func AddTransaction(tx Transaction) error {
+// AddTransaction проверяет транзакцию и бюджет категории и сохраняет её.
+// Возвращает сохранённую транзакцию с присвоенным ID.
+func AddTransaction(tx Transaction) (Transaction, error) {
 	if err := tx.Validate(); err != nil {
-		return err
+		return Transaction{}, err
 	}
 
 	if b, ok := budgets[tx.Category]; ok {
 		spent := spentByCategory(tx.Category)
 		if spent+tx.Amount > b.Limit {
-			return fmt.Errorf("%w: category %q, limit %.2f, spent %.2f, new %.2f",
+			return Transaction{}, fmt.Errorf("%w: category %q, limit %.2f, spent %.2f, new %.2f",
 				ErrBudgetExceeded, tx.Category, b.Limit, spent, tx.Amount)
 		}
 	}
 
 	tx.ID = len(transactions) + 1
 	transactions = append(transactions, tx)
-	return nil
+	return tx, nil
 }
 
 // ListTransactions возвращает копию, чтобы снаружи нельзя было
@@ -66,6 +69,16 @@ func SetBudget(b Budget) error {
 	}
 	budgets[b.Category] = b
 	return nil
+}
+
+// ListBudgets возвращает все бюджеты, отсортированные по категории.
+func ListBudgets() []Budget {
+	out := make([]Budget, 0, len(budgets))
+	for _, b := range budgets {
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Category < out[j].Category })
+	return out
 }
 
 func GetBudget(category string) (Budget, bool) {

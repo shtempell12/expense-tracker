@@ -3,24 +3,20 @@ package main
 import (
 	"log"
 	"net/http"
+	"time"
+
+	"github.com/shtempell12/expense-tracker/gateway/internal/api"
 )
 
-func pingHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	w.WriteHeader(http.StatusOK)
-	w.Write([]byte("pong"))
-}
-
 func main() {
-	mux := http.NewServeMux()
-	mux.HandleFunc("/ping", pingHandler)
+	srv := &http.Server{
+		Addr:              ":8080",
+		Handler:           api.NewRouter(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
 
-	addr := ":8080"
-	log.Printf("Gateway listening on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	log.Printf("Gateway listening on %s", srv.Addr)
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }

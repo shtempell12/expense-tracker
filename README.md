@@ -74,3 +74,64 @@ type Validatable interface {
 cd ledger
 go run ./cmd/ledger
 ```
+
+## ДЗ 5 — REST API в Gateway
+
+Gateway импортирует пакет `ledger` из этого же репозитория (`require` + `replace`
+в `gateway/go.mod`) и вызывает его функции. Хранилище пока в памяти.
+
+HTTP-слой лежит в `gateway/internal/api`:
+
+- `dto.go` — DTO запросов и ответов и функции преобразования DTO ↔ доменные модели;
+- `handlers.go` — обработчики;
+- `middleware.go` — логирование (метод, путь, статус, длительность) и единый `Content-Type`;
+- `router.go` — маршруты под префиксом `/api`.
+
+### Эндпоинты
+
+| Метод | Путь | Описание | Коды |
+|---|---|---|---|
+| GET | `/ping` | проверка, что сервис жив | 200 |
+| POST | `/api/transactions` | создать транзакцию | 201, 400, 409, 500 |
+| GET | `/api/transactions` | список транзакций | 200 |
+| POST | `/api/budgets` | создать или обновить бюджет категории | 201, 400, 500 |
+| GET | `/api/budgets` | список бюджетов | 200 |
+
+Все ответы приходят с `Content-Type: application/json; charset=utf-8`.
+Ошибки возвращаются в одном формате: `{"error": "описание"}`.
+
+- 400 — невалидный JSON или данные не прошли `Validate()`;
+- 409 — превышен бюджет категории (`{"error":"budget exceeded"}`);
+- 500 — прочие внутренние ошибки.
+
+Дата передаётся строкой `YYYY-MM-DD`. Если её не указать, берётся сегодняшняя.
+
+### Примеры cURL
+
+```bash
+cd gateway && go run .
+
+curl http://localhost:8080/ping
+
+curl -X POST http://localhost:8080/api/budgets \
+  -H "Content-Type: application/json" \
+  -d '{"category":"еда","limit":5000}'
+
+curl http://localhost:8080/api/budgets
+
+curl -X POST http://localhost:8080/api/transactions \
+  -H "Content-Type: application/json" \
+  -d '{"amount":450,"category":"еда","description":"ланч","date":"2025-09-10"}'
+
+curl http://localhost:8080/api/transactions
+
+# превышение бюджета — 409
+curl -i -X POST http://localhost:8080/api/transactions \
+  -H "Content-Type: application/json" \
+  -d '{"amount":10000,"category":"еда","description":"банкет","date":"2025-09-11"}'
+
+# ошибка валидации — 400
+curl -i -X POST http://localhost:8080/api/transactions \
+  -H "Content-Type: application/json" \
+  -d '{"amount":0,"category":"еда","date":"2025-09-11"}'
+```

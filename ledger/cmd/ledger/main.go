@@ -46,7 +46,7 @@ func main() {
 
 	for _, tx := range txs {
 		tx.Date = time.Now()
-		err := ledger.AddTransaction(tx)
+		_, err := ledger.AddTransaction(tx)
 		switch {
 		case err == nil:
 			fmt.Printf("OK      %s: %.2f — %s\n", tx.Category, tx.Amount, tx.Description)
