@@ -24,8 +24,14 @@ func main() {
 		log.Fatalf("set budget: %v", err)
 	}
 	b, _ := ledger.GetBudget("транспорт")
-	fmt.Printf("Новый лимит на транспорт: %.2f\n\n", b.Limit)
+	fmt.Printf("Новый лимит на транспорт: %.2f\n", b.Limit)
 
+	// невалидный бюджет не сохраняется
+	if err := ledger.SetBudget(ledger.Budget{Category: "такси", Limit: -100}); err != nil {
+		log.Printf("бюджет не установлен: %v", err)
+	}
+
+	fmt.Println("\n--- Добавление транзакций ---")
 	txs := []ledger.Transaction{
 		{Amount: 1200, Category: "еда", Description: "продукты"},
 		{Amount: 3500, Category: "еда", Description: "ресторан"},
@@ -33,7 +39,9 @@ func main() {
 		{Amount: 350, Category: "транспорт", Description: "метро"},
 		{Amount: 900, Category: "транспорт", Description: "такси (превысит лимит 1000)"},
 		{Amount: 4000, Category: "одежда", Description: "куртка (бюджета нет)"},
-		{Amount: 0, Category: "еда", Description: "пустая транзакция"},
+		{Amount: 0, Category: "еда", Description: "нулевая сумма"},
+		{Amount: -50, Category: "еда", Description: "отрицательная сумма"},
+		{Amount: 100, Category: "", Description: "без категории"},
 	}
 
 	for _, tx := range txs {
@@ -53,6 +61,23 @@ func main() {
 	for _, tx := range ledger.ListTransactions() {
 		fmt.Printf("  #%d %s %.2f — %s (%s)\n",
 			tx.ID, tx.Category, tx.Amount, tx.Description, tx.Date.Format("2006-01-02"))
+	}
+
+	fmt.Println("\n--- Проверка через интерфейс Validatable ---")
+	items := []ledger.Validatable{
+		ledger.Transaction{Amount: 500, Category: "еда", Date: time.Now()},
+		ledger.Transaction{Amount: 0, Category: "еда", Date: time.Now()},
+		ledger.Transaction{Amount: 100, Category: "еда"},
+		ledger.Budget{Category: "кафе", Limit: 3000},
+		ledger.Budget{Category: "", Limit: 3000},
+		ledger.Budget{Category: "кафе", Limit: 0},
+	}
+	for _, v := range items {
+		if err := ledger.CheckValid(v); err != nil {
+			fmt.Printf("%-20T invalid: %v\n", v, err)
+		} else {
+			fmt.Printf("%-20T valid\n", v)
+		}
 	}
 }
 

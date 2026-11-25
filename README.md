@@ -53,3 +53,24 @@ go run ./cmd/ledger
 ```
 
 Запускать нужно из папки `ledger`, чтобы нашёлся `budgets.json`.
+
+## ДЗ 4 — интерфейс Validatable
+
+```go
+type Validatable interface {
+	Validate() error
+}
+```
+
+- `Transaction.Validate()` проверяет, что сумма положительная, категория не
+  пустая, а дата задана и не в будущем.
+- `Budget.Validate()` проверяет, что категория не пустая и лимит положительный.
+- `AddTransaction` и `SetBudget` сначала вызывают `Validate()`. Невалидные
+  данные не сохраняются, а ошибка возвращается вызывающему коду.
+- `CheckValid(v Validatable)` одинаково работает с `Transaction` и `Budget`;
+  это показано в конце `main`.
+
+```bash
+cd ledger
+go run ./cmd/ledger
+```

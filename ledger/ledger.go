@@ -29,9 +29,12 @@ var (
 	budgets      = map[string]Budget{}
 )
 
+// now вынесен в переменную, чтобы в тестах можно было подменить время.
+var now = time.Now
+
 func AddTransaction(tx Transaction) error {
-	if tx.Amount == 0 {
-		return errors.New("amount must not be zero")
+	if err := tx.Validate(); err != nil {
+		return err
 	}
 
 	if b, ok := budgets[tx.Category]; ok {
@@ -58,8 +61,8 @@ func ListTransactions() []Transaction {
 // SetBudget добавляет бюджет или обновляет лимит, если для категории
 // он уже есть.
 func SetBudget(b Budget) error {
-	if b.Category == "" {
-		return errors.New("category must not be empty")
+	if err := b.Validate(); err != nil {
+		return err
 	}
 	budgets[b.Category] = b
 	return nil
