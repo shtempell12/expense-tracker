@@ -135,3 +135,27 @@ curl -i -X POST http://localhost:8080/api/transactions \
   -H "Content-Type: application/json" \
   -d '{"amount":0,"category":"еда","date":"2025-09-11"}'
 ```
+
+## ДЗ 6 — тестирование
+
+- `ledger/ledger_test.go` — table-driven unit-тесты домена: `Transaction.Validate`,
+  `Budget.Validate`, `CheckValid`, правило бюджета в `AddTransaction`
+  (после отказа транзакция не появляется в `ListTransactions`),
+  upsert в `SetBudget`, `LoadBudgets`.
+- `gateway/internal/api/handlers_test.go` — HTTP-тесты через `httptest`:
+  POST/GET `/api/budgets` и `/api/transactions`, коды 201/200/400/409/404/405,
+  формат `{"error": "..."}` и `Content-Type: application/json; charset=utf-8`.
+
+Тесты, которые не трогают общее состояние, помечены `t.Parallel()`. Остальные
+изолированы через `ledger.Reset()` в начале теста и в `t.Cleanup`.
+
+В корне лежит `go.work`, поэтому тесты всех модулей запускаются одной командой:
+
+```bash
+go test ./gateway/... ./ledger/... ./hello/... -race -cover -coverprofile=cover.out
+go tool cover -func=cover.out | tail -1
+go tool cover -html=cover.out -o cover.html
+```
+
+Покрытие тестами: пакет `ledger` — 100%, `gateway/internal/api` — ~94%,
+всего по проекту (вместе с `main`) — ~67%.

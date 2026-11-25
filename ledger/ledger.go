@@ -100,6 +100,12 @@ func LoadBudgets(r io.Reader) error {
 	return nil
 }
 
+// Reset очищает хранилища. Нужна для изоляции тестов.
+func Reset() {
+	transactions = []Transaction{}
+	budgets = map[string]Budget{}
+}
+
 func spentByCategory(category string) float64 {
 	var sum float64
 	for _, t := range transactions {
