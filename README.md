@@ -35,3 +35,21 @@ go run ./cmd/ledger
 
 Ledger добавляет несколько транзакций через `AddTransaction` и выводит их
 через `ListTransactions`. Транзакция с нулевой суммой отклоняется.
+
+## ДЗ 3 — бюджеты
+
+В Ledger появилась сущность `Budget` (категория, лимит, период) и хранилище
+`map[string]Budget`.
+
+- `SetBudget(b Budget)` добавляет или обновляет бюджет категории.
+- `AddTransaction` проверяет, что сумма трат по категории вместе с новой
+  транзакцией не превышает лимит. Иначе возвращается `budget exceeded`,
+  и транзакция не сохраняется.
+- `LoadBudgets(r io.Reader)` читает бюджеты из JSON-массива (`ledger/budgets.json`).
+
+```bash
+cd ledger
+go run ./cmd/ledger
+```
+
+Запускать нужно из папки `ledger`, чтобы нашёлся `budgets.json`.
