@@ -73,3 +73,30 @@ func NewTransactionResponse(t ledger.Transaction) TransactionResponse {
 func NewBudgetResponse(b ledger.Budget) BudgetResponse {
 	return BudgetResponse{Category: b.Category, Limit: b.Limit}
 }
+
+type CategoryReportResponse struct {
+	Category string  `json:"category"`
+	Spent    float64 `json:"spent"`
+	Limit    float64 `json:"limit"`
+	Percent  float64 `json:"percent"`
+}
+
+type ReportResponse struct {
+	From       string                   `json:"from"`
+	To         string                   `json:"to"`
+	Total      float64                  `json:"total"`
+	Categories []CategoryReportResponse `json:"categories"`
+}
+
+func NewReportResponse(r ledger.ReportSummary) ReportResponse {
+	resp := ReportResponse{
+		From:       r.From,
+		To:         r.To,
+		Total:      r.Total,
+		Categories: make([]CategoryReportResponse, 0, len(r.Categories)),
+	}
+	for _, c := range r.Categories {
+		resp.Categories = append(resp.Categories, CategoryReportResponse(c))
+	}
+	return resp
+}

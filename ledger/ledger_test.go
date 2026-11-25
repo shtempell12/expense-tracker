@@ -108,10 +108,10 @@ func TestAddTransactionBudget(t *testing.T) {
 	})
 
 	t.Run("exceeded", func(t *testing.T) {
-		before := len(ListTransactions())
+		before := countTransactions(t)
 		_, err := AddTransaction(Transaction{Amount: 0.01, Category: "еда", Date: testDate})
 		assertErrorIs(t, err, ErrBudgetExceeded)
-		if after := len(ListTransactions()); after != before {
+		if after := countTransactions(t); after != before {
 			t.Errorf("transactions count changed: %d -> %d", before, after)
 		}
 	})
@@ -123,10 +123,10 @@ func TestAddTransactionBudget(t *testing.T) {
 	})
 
 	t.Run("invalid transaction is not saved", func(t *testing.T) {
-		before := len(ListTransactions())
+		before := countTransactions(t)
 		_, err := AddTransaction(Transaction{Amount: -5, Category: "еда", Date: testDate})
 		assertErrorIs(t, err, ErrInvalidAmount)
-		if after := len(ListTransactions()); after != before {
+		if after := countTransactions(t); after != before {
 			t.Errorf("transactions count changed: %d -> %d", before, after)
 		}
 	})
@@ -140,9 +140,9 @@ func TestSetBudgetUpdatesLimit(t *testing.T) {
 	mustSetBudget(t, Budget{Category: "еда", Limit: 3000})
 	mustSetBudget(t, Budget{Category: "кафе", Limit: 500})
 
-	list := ListBudgets()
+	list := mustListBudgets(t)
 	if len(list) != 2 {
-		t.Fatalf("len(ListBudgets()) = %d, want 2", len(list))
+		t.Fatalf("len(mustListBudgets(t)) = %d, want 2", len(list))
 	}
 	if list[0].Category != "еда" || list[0].Limit != 3000 {
 		t.Errorf("first budget = %+v, want еда/3000", list[0])
@@ -151,7 +151,7 @@ func TestSetBudgetUpdatesLimit(t *testing.T) {
 	if err := SetBudget(Budget{Category: "еда", Limit: 0}); !errors.Is(err, ErrInvalidLimit) {
 		t.Errorf("SetBudget(limit 0) error = %v, want %v", err, ErrInvalidLimit)
 	}
-	if b, _ := GetBudget("еда"); b.Limit != 3000 {
+	if b, _, _ := GetBudget("еда"); b.Limit != 3000 {
 		t.Errorf("invalid budget overwrote limit: %v", b.Limit)
 	}
 }
@@ -163,10 +163,10 @@ func TestListTransactionsReturnsCopy(t *testing.T) {
 	if _, err := AddTransaction(Transaction{Amount: 10, Category: "еда", Date: testDate}); err != nil {
 		t.Fatal(err)
 	}
-	list := ListTransactions()
+	list := mustListTransactions(t)
 	list[0].Amount = 999
 
-	if got := ListTransactions()[0].Amount; got != 10 {
+	if got := mustListTransactions(t)[0].Amount; got != 10 {
 		t.Errorf("storage was modified through returned slice: amount = %v", got)
 	}
 }
@@ -197,7 +197,7 @@ func TestLoadBudgets(t *testing.T) {
 			if tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
-			if got := len(ListBudgets()); got != tt.wantCount {
+			if got := len(mustListBudgets(t)); got != tt.wantCount {
 				t.Errorf("budgets count = %d, want %d", got, tt.wantCount)
 			}
 		})
@@ -222,4 +222,27 @@ func mustSetBudget(t *testing.T, b Budget) {
 	if err := SetBudget(b); err != nil {
 		t.Fatalf("SetBudget(%+v): %v", b, err)
 	}
+}
+
+func mustListTransactions(t *testing.T) []Transaction {
+	t.Helper()
+	list, err := ListTransactions()
+	if err != nil {
+		t.Fatalf("ListTransactions: %v", err)
+	}
+	return list
+}
+
+func countTransactions(t *testing.T) int {
+	t.Helper()
+	return len(mustListTransactions(t))
+}
+
+func mustListBudgets(t *testing.T) []Budget {
+	t.Helper()
+	list, err := ListBudgets()
+	if err != nil {
+		t.Fatalf("ListBudgets: %v", err)
+	}
+	return list
 }

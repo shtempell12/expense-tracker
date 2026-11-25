@@ -159,3 +159,101 @@ go tool cover -html=cover.out -o cover.html
 
 Покрытие тестами: пакет `ledger` — 100%, `gateway/internal/api` — ~94%,
 всего по проекту (вместе с `main`) — ~67%.
+
+## ДЗ 7 — PostgreSQL и Redis
+
+Ledger теперь хранит транзакции и бюджеты в **PostgreSQL** (таблицы `budgets` и
+`expenses`, миграции Goose в `ledger/migrations`), а отчёты кеширует в
+**Redis** на 30 секунд. Gateway обращается к тем же HTTP-эндпоинтам, контракты
+не поменялись — кеш для него прозрачен. Подробности — в
+[ledger/README.md](ledger/README.md) и [gateway/README.md](gateway/README.md).
+
+Все настройки берутся из переменных окружения, пример — в `.env.example`.
+
+### Порядок запуска
+
+```bash
+# 1. PostgreSQL и Redis
+docker run -d --name cashcraft-pg -p 5432:5432 \
+  -e POSTGRES_PASSWORD=postgres -e POSTGRES_DB=cashapp postgres:16
+docker run -d --name cashcraft-redis -p 6379:6379 redis:7-alpine
+
+# 2. миграции
+export DATABASE_URL="postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable"
+export REDIS_ADDR=localhost:6379
+goose -dir ./ledger/migrations postgres "$DATABASE_URL" up
+
+# 3. Ledger (загрузит бюджеты из budgets.json и покажет отчёт)
+(cd ledger && go run ./cmd/ledger)
+
+# 4. Gateway
+(cd gateway && go run .)
+```
+
+### Проверка
+
+```bash
+curl -X POST http://localhost:8080/api/budgets \
+  -H "Content-Type: application/json" -d '{"category":"еда","limit":5000}'
+
+curl -X POST http://localhost:8080/api/transactions \
+  -H "Content-Type: application/json" \
+  -d '{"amount":450,"category":"еда","description":"ланч","date":"2026-11-10"}'
+
+# превышение лимита — 409, запись в expenses не появляется
+curl -i -X POST http://localhost:8080/api/transactions \
+  -H "Content-Type: application/json" \
+  -d '{"amount":9000,"category":"еда","description":"банкет","date":"2026-11-13"}'
+
+curl http://localhost:8080/api/transactions
+curl http://localhost:8080/api/budgets
+
+# отчёт два раза подряд: X-Cache: MISS, потом X-Cache: HIT
+curl -i "http://localhost:8080/api/reports/summary?from=2026-11-01&to=2026-11-30"
+curl -i "http://localhost:8080/api/reports/summary?from=2026-11-01&to=2026-11-30"
+```
+
+Ответ отчёта:
+
+```json
+{
+  "from": "2026-11-01", "to": "2026-11-30", "total": 1650,
+  "categories": [
+    {"category": "транспорт", "spent": 1200, "limit": 2000, "percent": 60},
+    {"category": "еда", "spent": 450, "limit": 6000, "percent": 7.5}
+  ]
+}
+```
+
+В логе Gateway видно попадание в кеш:
+
+```
+report 2026-11-01..2026-11-30: cache miss
+GET /api/reports/summary 200 2.94ms
+report 2026-11-01..2026-11-30: cache hit
+GET /api/reports/summary 200 546µs
+```
+
+После перезапуска Gateway/Ledger `GET /api/transactions` возвращает те же
+данные — они лежат в базе.
+
+Посмотреть данные прямо в базе:
+
+```bash
+docker exec cashcraft-pg psql -U postgres -d cashapp -c "select * from budgets" -c "select * from expenses"
+```
+
+### Тесты и покрытие
+
+Unit- и HTTP-тесты работают без базы (Ledger в тестах переключается на хранилище
+в памяти через `ledger.Reset()`, кеш подменяется фейком). Интеграционный тест
+PostgreSQL запускается, если задан `TEST_DATABASE_URL`:
+
+```bash
+TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/cashapp_test?sslmode=disable" \
+  go test ./gateway/... ./ledger/... ./hello/... -race -cover -coverprofile=cover.out
+go tool cover -func=cover.out | tail -1
+```
+
+Покрытие: `gateway/internal/api` — ~88%, `ledger` — ~82% (с PostgreSQL),
+всего — ~64%.

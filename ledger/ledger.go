@@ -1,11 +1,12 @@
 package ledger
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"sort"
+	"log"
 	"time"
 )
 
@@ -25,13 +26,16 @@ type Budget struct {
 	Period   string  `json:"period,omitempty"`
 }
 
-var (
-	transactions = []Transaction{}
-	budgets      = map[string]Budget{}
-)
-
 // now вынесен в переменную, чтобы в тестах можно было подменить время.
 var now = time.Now
+
+const (
+	opTimeout    = 5 * time.Second
+	budgetsKey   = "budgets:all"
+	budgetsTTL   = 30 * time.Second
+	reportPrefix = "report:summary:"
+	reportTTL    = 30 * time.Second
+)
 
 // AddTransaction проверяет транзакцию и бюджет категории и сохраняет её.
 // Возвращает сохранённую транзакцию с присвоенным ID.
@@ -40,50 +44,87 @@ func AddTransaction(tx Transaction) (Transaction, error) {
 		return Transaction{}, err
 	}
 
-	if b, ok := budgets[tx.Category]; ok {
-		spent := spentByCategory(tx.Category)
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+
+	b, ok, err := store.GetBudget(ctx, tx.Category)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("get budget: %w", err)
+	}
+	if ok {
+		spent, err := store.SpentByCategory(ctx, tx.Category)
+		if err != nil {
+			return Transaction{}, fmt.Errorf("spent by category: %w", err)
+		}
 		if spent+tx.Amount > b.Limit {
 			return Transaction{}, fmt.Errorf("%w: category %q, limit %.2f, spent %.2f, new %.2f",
 				ErrBudgetExceeded, tx.Category, b.Limit, spent, tx.Amount)
 		}
 	}
 
-	tx.ID = len(transactions) + 1
-	transactions = append(transactions, tx)
+	id, err := store.InsertTransaction(ctx, tx)
+	if err != nil {
+		return Transaction{}, fmt.Errorf("insert transaction: %w", err)
+	}
+	tx.ID = id
+
+	// новая трата меняет отчёты — сбрасываем их кеш
+	invalidate(ctx, func(c Cache) error { return c.DeletePrefix(ctx, reportPrefix) })
 	return tx, nil
 }
 
-// ListTransactions возвращает копию, чтобы снаружи нельзя было
-// поменять хранилище.
-func ListTransactions() []Transaction {
-	out := make([]Transaction, len(transactions))
-	copy(out, transactions)
-	return out
+// ListTransactions возвращает транзакции, новые сверху.
+func ListTransactions() ([]Transaction, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+	return store.ListTransactions(ctx)
 }
 
 // SetBudget добавляет бюджет или обновляет лимит, если для категории
-// он уже есть.
+// он уже есть (upsert).
 func SetBudget(b Budget) error {
 	if err := b.Validate(); err != nil {
 		return err
 	}
-	budgets[b.Category] = b
+
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+
+	if err := store.UpsertBudget(ctx, b); err != nil {
+		return fmt.Errorf("upsert budget: %w", err)
+	}
+	invalidate(ctx, func(c Cache) error {
+		if err := c.Delete(ctx, budgetsKey); err != nil {
+			return err
+		}
+		return c.DeletePrefix(ctx, reportPrefix)
+	})
 	return nil
 }
 
 // ListBudgets возвращает все бюджеты, отсортированные по категории.
-func ListBudgets() []Budget {
-	out := make([]Budget, 0, len(budgets))
-	for _, b := range budgets {
-		out = append(out, b)
+// Список кешируется в Redis на budgetsTTL.
+func ListBudgets() ([]Budget, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+
+	var list []Budget
+	if cacheGet(ctx, budgetsKey, &list) {
+		return list, nil
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Category < out[j].Category })
-	return out
+
+	list, err := store.ListBudgets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cacheSet(ctx, budgetsKey, list, budgetsTTL)
+	return list, nil
 }
 
-func GetBudget(category string) (Budget, bool) {
-	b, ok := budgets[category]
-	return b, ok
+func GetBudget(category string) (Budget, bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
+	defer cancel()
+	return store.GetBudget(ctx, category)
 }
 
 // LoadBudgets читает JSON-массив бюджетов и добавляет каждый через SetBudget.
@@ -100,18 +141,11 @@ func LoadBudgets(r io.Reader) error {
 	return nil
 }
 
-// Reset очищает хранилища. Нужна для изоляции тестов.
-func Reset() {
-	transactions = []Transaction{}
-	budgets = map[string]Budget{}
-}
-
-func spentByCategory(category string) float64 {
-	var sum float64
-	for _, t := range transactions {
-		if t.Category == category {
-			sum += t.Amount
-		}
+func invalidate(ctx context.Context, fn func(Cache) error) {
+	if cache == nil {
+		return
 	}
-	return sum
+	if err := fn(cache); err != nil {
+		log.Printf("cache invalidate: %v", err)
+	}
 }

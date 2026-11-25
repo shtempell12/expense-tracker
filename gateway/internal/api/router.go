@@ -10,6 +10,7 @@ func NewRouter() http.Handler {
 	api.HandleFunc("POST /budgets", handleCreateBudget)
 	api.HandleFunc("GET /budgets", handleListBudgets)
 	api.HandleFunc("/budgets", methodNotAllowed)
+	api.HandleFunc("GET /reports/summary", handleReportSummary)
 	api.HandleFunc("/", notFound)
 
 	mux := http.NewServeMux()

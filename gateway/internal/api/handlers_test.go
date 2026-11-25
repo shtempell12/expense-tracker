@@ -118,7 +118,7 @@ func TestBudgetsAPI(t *testing.T) {
 			checkResponse(t, rec, http.StatusBadRequest)
 			checkErrorBody(t, rec, tt.wantErr)
 
-			if n := len(ledger.ListBudgets()); n != 0 {
+			if n := len(mustBudgets(t)); n != 0 {
 				t.Errorf("budget saved despite error, count = %d", n)
 			}
 		})
@@ -170,7 +170,7 @@ func TestTransactionsAPI(t *testing.T) {
 			t.Errorf("error = %q, want %q", e.Error, "budget exceeded")
 		}
 
-		if n := len(ledger.ListTransactions()); n != 1 {
+		if n := len(mustTransactions(t)); n != 1 {
 			t.Errorf("transactions count = %d, want 1", n)
 		}
 	})
@@ -250,4 +250,60 @@ func TestCreateTransactionRequestToDomain(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestReportSummaryAPI(t *testing.T) {
+	router := NewRouter()
+	ledger.Reset()
+	t.Cleanup(ledger.Reset)
+
+	doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":5000}`)
+	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":1000,"category":"еда","date":"2025-09-10"}`)
+	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":250,"category":"кафе","date":"2025-09-11"}`)
+	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":999,"category":"еда","date":"2025-10-01"}`)
+
+	t.Run("ok", func(t *testing.T) {
+		rec := doRequest(t, router, http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
+		checkResponse(t, rec, http.StatusOK)
+		rep := decode[ReportResponse](t, rec)
+		if rep.Total != 1250 || len(rep.Categories) != 2 {
+			t.Fatalf("report = %+v", rep)
+		}
+		want := CategoryReportResponse{Category: "еда", Spent: 1000, Limit: 5000, Percent: 20}
+		if rep.Categories[0] != want {
+			t.Errorf("categories[0] = %+v, want %+v", rep.Categories[0], want)
+		}
+	})
+
+	bad := []struct{ name, query string }{
+		{"missing params", ""},
+		{"missing to", "?from=2025-09-01"},
+		{"bad date", "?from=2025-09-01&to=30.09.2025"},
+		{"from after to", "?from=2025-10-01&to=2025-09-01"},
+	}
+	for _, tt := range bad {
+		t.Run(tt.name, func(t *testing.T) {
+			rec := doRequest(t, router, http.MethodGet, "/api/reports/summary"+tt.query, "")
+			checkResponse(t, rec, http.StatusBadRequest)
+			checkErrorBody(t, rec, "")
+		})
+	}
+}
+
+func mustBudgets(t *testing.T) []ledger.Budget {
+	t.Helper()
+	list, err := ledger.ListBudgets()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
+}
+
+func mustTransactions(t *testing.T) []ledger.Transaction {
+	t.Helper()
+	list, err := ledger.ListTransactions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return list
 }

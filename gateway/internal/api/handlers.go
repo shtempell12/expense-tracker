@@ -45,7 +45,12 @@ func handleCreateTransaction(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListTransactions(w http.ResponseWriter, r *http.Request) {
-	txs := ledger.ListTransactions()
+	txs, err := ledger.ListTransactions()
+	if err != nil {
+		log.Printf("list transactions: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	resp := make([]TransactionResponse, 0, len(txs))
 	for _, t := range txs {
 		resp = append(resp, NewTransactionResponse(t))
@@ -75,12 +80,44 @@ func handleCreateBudget(w http.ResponseWriter, r *http.Request) {
 }
 
 func handleListBudgets(w http.ResponseWriter, r *http.Request) {
-	budgets := ledger.ListBudgets()
+	budgets, err := ledger.ListBudgets()
+	if err != nil {
+		log.Printf("list budgets: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	resp := make([]BudgetResponse, 0, len(budgets))
 	for _, b := range budgets {
 		resp = append(resp, NewBudgetResponse(b))
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func handleReportSummary(w http.ResponseWriter, r *http.Request) {
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	if from == "" || to == "" {
+		writeError(w, http.StatusBadRequest, "query parameters from and to are required (YYYY-MM-DD)")
+		return
+	}
+
+	rep, err := ledger.GetReportSummary(r.Context(), from, to)
+	switch {
+	case errors.Is(err, ledger.ErrInvalidPeriod):
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	case err != nil:
+		log.Printf("report summary: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+
+	if rep.FromCache {
+		w.Header().Set("X-Cache", "HIT")
+	} else {
+		w.Header().Set("X-Cache", "MISS")
+	}
+	writeJSON(w, http.StatusOK, NewReportResponse(rep))
 }
 
 func decodeJSON(r *http.Request, dst any) error {
