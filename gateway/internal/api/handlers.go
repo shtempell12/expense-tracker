@@ -9,11 +9,21 @@ import (
 	"github.com/shtempell12/expense-tracker/ledger"
 )
 
-func handlePing(w http.ResponseWriter, r *http.Request) {
+// Handlers — HTTP-обработчики. Вся логика — в сервисе Ledger,
+// который передаётся через конструктор.
+type Handlers struct {
+	svc ledger.Service
+}
+
+func NewHandlers(svc ledger.Service) *Handlers {
+	return &Handlers{svc: svc}
+}
+
+func (h *Handlers) Ping(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "pong"})
 }
 
-func handleCreateTransaction(w http.ResponseWriter, r *http.Request) {
+func (h *Handlers) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 	var req CreateTransactionRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -30,7 +40,7 @@ func handleCreateTransaction(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	created, err := ledger.AddTransaction(tx)
+	created, err := h.svc.AddTransaction(r.Context(), tx)
 	switch {
 	case errors.Is(err, ledger.ErrBudgetExceeded):
 		writeError(w, http.StatusConflict, ledger.ErrBudgetExceeded.Error())
@@ -44,8 +54,8 @@ func handleCreateTransaction(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, NewTransactionResponse(created))
 }
 
-func handleListTransactions(w http.ResponseWriter, r *http.Request) {
-	txs, err := ledger.ListTransactions()
+func (h *Handlers) ListTransactions(w http.ResponseWriter, r *http.Request) {
+	txs, err := h.svc.ListTransactions(r.Context())
 	if err != nil {
 		log.Printf("list transactions: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -58,7 +68,7 @@ func handleListTransactions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func handleCreateBudget(w http.ResponseWriter, r *http.Request) {
+func (h *Handlers) CreateBudget(w http.ResponseWriter, r *http.Request) {
 	var req CreateBudgetRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -70,17 +80,18 @@ func handleCreateBudget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := ledger.SetBudget(b); err != nil {
+	saved, err := h.svc.SetBudget(r.Context(), b)
+	if err != nil {
 		log.Printf("set budget: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, NewBudgetResponse(b))
+	writeJSON(w, http.StatusCreated, NewBudgetResponse(saved))
 }
 
-func handleListBudgets(w http.ResponseWriter, r *http.Request) {
-	budgets, err := ledger.ListBudgets()
+func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
+	budgets, err := h.svc.ListBudgets(r.Context())
 	if err != nil {
 		log.Printf("list budgets: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal error")
@@ -93,7 +104,7 @@ func handleListBudgets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-func handleReportSummary(w http.ResponseWriter, r *http.Request) {
+func (h *Handlers) ReportSummary(w http.ResponseWriter, r *http.Request) {
 	from := r.URL.Query().Get("from")
 	to := r.URL.Query().Get("to")
 	if from == "" || to == "" {
@@ -101,7 +112,7 @@ func handleReportSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rep, err := ledger.GetReportSummary(r.Context(), from, to)
+	rep, err := h.svc.GetReportSummary(r.Context(), from, to)
 	switch {
 	case errors.Is(err, ledger.ErrInvalidPeriod):
 		writeError(w, http.StatusBadRequest, err.Error())

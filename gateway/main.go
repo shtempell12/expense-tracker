@@ -18,12 +18,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Gateway пока вызывает Ledger как пакет, поэтому подключает его
-	// к PostgreSQL и Redis при старте.
-	if err := ledger.Init(ctx); err != nil {
+	// Готовый сервис Ledger из фабрики. Как он хранит данные,
+	// Gateway не знает.
+	svc, closeFn, err := ledger.New(ctx)
+	if err != nil {
 		log.Fatalf("init ledger: %v", err)
 	}
-	defer ledger.Close()
+	defer closeFn()
 
 	addr := ":8080"
 	if port := os.Getenv("HTTP_PORT"); port != "" {
@@ -31,7 +32,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.NewRouter(),
+		Handler:           api.NewRouter(svc),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

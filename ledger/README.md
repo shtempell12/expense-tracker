@@ -5,19 +5,76 @@
 
 Данные хранятся в PostgreSQL, отчёты (и список бюджетов) кешируются в Redis.
 
-## Структура
+## Структура (чистая архитектура)
 
-| Файл / пакет | Что внутри |
-|---|---|
-| `ledger.go` | доменные модели и операции: `AddTransaction`, `ListTransactions`, `SetBudget`, `ListBudgets`, `LoadBudgets` |
-| `validate.go` | интерфейс `Validatable` и проверки `Transaction` / `Budget` |
-| `report.go` | `GetReportSummary` и работа с кешем |
-| `store.go` | интерфейс хранилища и реализация в памяти (для тестов) |
-| `postgres.go` | реализация хранилища на PostgreSQL |
-| `init.go` | `Init` — подключение к PostgreSQL и Redis по env |
-| `internal/db` | `sql.Open("pgx", dsn)` + `Ping`, пул соединений, сборка DSN из env |
-| `internal/cache` | клиент Redis (`github.com/redis/go-redis/v9`) |
-| `migrations/` | миграции Goose |
+```
+ledger/
+├── ledger.go                  публичный фасад: интерфейс Service, доменные типы, фабрика New
+├── cmd/ledger/main.go         демо-запуск: бюджеты из budgets.json + отчёт
+├── migrations/                миграции Goose
+└── internal/
+    ├── domain/                сущности, валидация, ошибки, интерфейсы репозиториев
+    ├── repository/
+    │   ├── pg/                реализация репозиториев на PostgreSQL (весь SQL здесь)
+    │   └── memory/            реализация в памяти (для тестов)
+    ├── service/               бизнес-логика: валидация, правило бюджета, отчёт, кеш
+    ├── app/                   сборка: конфиг из env → подключения → репозитории → сервис
+    ├── db/                    sql.Open("pgx") + Ping, пул соединений, DSN из env
+    └── cache/                 клиент Redis
+```
+
+Зависимости направлены внутрь:
+
+```
+gateway ──► ledger (фасад) ──► internal/app ──► repository/pg ──► domain
+                                    │          repository/memory ─► domain
+                                    └────────► service ──────────► domain
+```
+
+- `domain` ни от чего не зависит (нет SQL и HTTP);
+- `repository/pg` зависит от `domain` и `database/sql`, но не от сервиса и Gateway;
+- `service` работает только с интерфейсами `domain.BudgetRepository` и
+  `domain.ExpenseRepository` и не знает, где лежат данные;
+- `app` — единственное место, которое знает про конкретные реализации и
+  собирает из них сервис;
+- Gateway видит только интерфейс `ledger.Service` и фабрику `ledger.New`.
+
+Пакеты из `internal/` по правилам Go нельзя импортировать из другого модуля
+(Gateway — отдельный модуль), поэтому наружу выставлен тонкий фасад
+`ledger.go`: в нём только алиасы типов и фабрика, логики там нет.
+
+### Контракты репозиториев
+
+```go
+type BudgetRepository interface {
+	Upsert(ctx, Budget) error
+	GetByCategory(ctx, category) (Budget, bool, error)
+	List(ctx) ([]Budget, error)
+}
+
+type ExpenseRepository interface {
+	Add(ctx, Transaction) (int, error)
+	List(ctx) ([]Transaction, error)
+	SumByCategory(ctx, category) (float64, error)
+	SumByCategoryInPeriod(ctx, from, to) (map[string]float64, error)
+}
+```
+
+### Сервис и фабрика
+
+```go
+type Service interface {
+	SetBudget(ctx, Budget) (Budget, error)
+	ListBudgets(ctx) ([]Budget, error)
+	AddTransaction(ctx, Transaction) (Transaction, error)
+	ListTransactions(ctx) ([]Transaction, error)
+	GetReportSummary(ctx, from, to string) (ReportSummary, error)
+}
+
+// читает env, подключается к PostgreSQL (Ping с ctx) и Redis,
+// собирает репозитории и сервис. Миграции не запускает.
+svc, closeFn, err := ledger.New(ctx)
+```
 
 ## База данных и миграции
 
@@ -91,8 +148,13 @@ report 2026-11-01..2026-11-25: cache hit
 
 ## Тесты
 
+- `internal/domain` — table-driven тесты валидации;
+- `internal/service` — правило бюджета, upsert, отчёт, кеш (на репозиториях
+  в памяти и фейковом кеше, каждый тест со своим экземпляром сервиса);
+- `internal/repository/pg` — интеграционные тесты SQL на настоящем PostgreSQL.
+
 ```bash
 go test ./... -race
-# + интеграционный тест на настоящем PostgreSQL (база очищается!)
+# + интеграционные тесты PostgreSQL (таблицы очищаются!)
 TEST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/cashapp_test?sslmode=disable" go test ./... -race
 ```

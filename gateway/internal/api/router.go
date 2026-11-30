@@ -1,20 +1,26 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
 
-func NewRouter() http.Handler {
+	"github.com/shtempell12/expense-tracker/ledger"
+)
+
+func NewRouter(svc ledger.Service) http.Handler {
+	h := NewHandlers(svc)
+
 	api := http.NewServeMux()
-	api.HandleFunc("POST /transactions", handleCreateTransaction)
-	api.HandleFunc("GET /transactions", handleListTransactions)
+	api.HandleFunc("POST /transactions", h.CreateTransaction)
+	api.HandleFunc("GET /transactions", h.ListTransactions)
 	api.HandleFunc("/transactions", methodNotAllowed)
-	api.HandleFunc("POST /budgets", handleCreateBudget)
-	api.HandleFunc("GET /budgets", handleListBudgets)
+	api.HandleFunc("POST /budgets", h.CreateBudget)
+	api.HandleFunc("GET /budgets", h.ListBudgets)
 	api.HandleFunc("/budgets", methodNotAllowed)
-	api.HandleFunc("GET /reports/summary", handleReportSummary)
+	api.HandleFunc("GET /reports/summary", h.ReportSummary)
 	api.HandleFunc("/", notFound)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ping", handlePing)
+	mux.HandleFunc("GET /ping", h.Ping)
 	mux.Handle("/api/", http.StripPrefix("/api", api))
 	mux.HandleFunc("/", notFound)
 

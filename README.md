@@ -254,3 +254,41 @@ go tool cover -func=cover.out | tail -1
 
 Покрытие: `gateway/internal/api` — ~88%, `ledger` — ~82% (с PostgreSQL),
 всего — ~64%.
+
+## ДЗ 8 — чистая архитектура
+
+Ledger разбит на слои `domain → repository → service`, плюс слой сборки `app`:
+
+| Слой | Пакет | Что делает |
+|---|---|---|
+| домен | `ledger/internal/domain` | сущности `Transaction`, `Budget`, их `Validate()`, ошибки, интерфейсы репозиториев |
+| репозитории | `ledger/internal/repository/pg` | SQL для PostgreSQL, реализуют доменные интерфейсы |
+| | `ledger/internal/repository/memory` | то же в памяти, для тестов |
+| сервис | `ledger/internal/service` | бизнес-логика: валидация, правило бюджета, отчёт, кеш |
+| сборка | `ledger/internal/app` | env → подключения к БД и Redis → репозитории → сервис |
+| фасад | `ledger/ledger.go` | интерфейс `Service` и фабрика `New` для Gateway |
+
+Gateway получает сервис одной функцией и ничего не знает о хранении:
+
+```go
+svc, closeFn, err := ledger.New(ctx)
+if err != nil {
+	log.Fatalf("init ledger: %v", err)
+}
+defer closeFn()
+handler := api.NewRouter(svc)
+```
+
+Проверить, что Gateway не тянет пакеты хранения напрямую:
+
+```bash
+cd gateway && go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./...
+# в списке нет database/sql, pgx и ledger/internal/repository/...
+```
+
+HTTP-контракты, коды ответов и формат ошибок не изменились — это проверяют
+тесты из ДЗ 6 и cURL-сценарии из ДЗ 5/7. Подробная схема слоёв и зависимостей —
+в [ledger/README.md](ledger/README.md).
+
+Покрытие: `domain` — 100%, `service` — ~86%, `repository/pg` — ~88%
+(с `TEST_DATABASE_URL`), `gateway/internal/api` — ~90%.

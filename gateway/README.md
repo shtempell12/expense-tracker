@@ -1,12 +1,32 @@
 # Gateway
 
-HTTP-шлюз. Принимает JSON-запросы, валидирует их и вызывает Ledger.
-Пока Ledger подключён как Go-пакет (в следующих ДЗ — по gRPC), поэтому при
-старте Gateway вызывает `ledger.Init` и использует те же переменные окружения,
-что и Ledger (`DATABASE_URL`, `REDIS_ADDR`, ...).
+HTTP-шлюз. Принимает JSON-запросы, валидирует их и вызывает сервис Ledger.
 
-Контракты эндпоинтов не изменились с ДЗ 5 — поменялось только то, что данные
-теперь лежат в PostgreSQL. Добавлен отчёт `GET /api/reports/summary`.
+## Как инициализируется сервис
+
+Gateway не знает про базу данных: в `main.go` он получает готовый сервис
+из фабрики Ledger и передаёт его в конструктор обработчиков.
+
+```go
+svc, closeFn, err := ledger.New(ctx) // env → PostgreSQL + Redis → репозитории → сервис
+if err != nil {
+	log.Fatalf("init ledger: %v", err)
+}
+defer closeFn()
+
+srv := &http.Server{Addr: ":8080", Handler: api.NewRouter(svc)}
+```
+
+Обработчики (`internal/api/handlers.go`) — методы структуры `Handlers`, в
+которой лежит только интерфейс `ledger.Service`. Gateway не импортирует
+`database/sql`, pgx и пакеты `repository/*`. В тестах вместо настоящего
+сервиса передаётся `ledger.NewInMemory()`.
+
+Переменные окружения те же, что у Ledger (`DATABASE_URL`, `REDIS_ADDR`, ...),
+потому что фабрика читает их сама.
+
+Контракты эндпоинтов не изменились с ДЗ 5. В ДЗ 7 добавлен отчёт
+`GET /api/reports/summary`.
 
 ## Запуск
 

@@ -1,5 +1,5 @@
 [
-  {"category": "еда", "limit": 5000, "period": "2026-11"},
-  {"category": "транспорт", "limit": 2000, "period": "2026-11"},
-  {"category": "развлечения", "limit": 3000, "period": "2026-11"}
+  {"category": "еда", "limit": 5000},
+  {"category": "транспорт", "limit": 2000},
+  {"category": "развлечения", "limit": 3000}
 ]

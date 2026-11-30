@@ -14,18 +14,19 @@ import (
 func main() {
 	ctx := context.Background()
 
-	if err := ledger.Init(ctx); err != nil {
+	svc, closeFn, err := ledger.New(ctx)
+	if err != nil {
 		log.Fatalf("ledger: %v\nПроверьте, что PostgreSQL запущен и задан DATABASE_URL (или DB_HOST, DB_PORT, ...)", err)
 	}
-	defer ledger.Close()
+	defer closeFn()
 
 	fmt.Println("Ledger service started")
 
-	if err := loadBudgetsFromFile("budgets.json"); err != nil {
+	if err := loadBudgetsFromFile(ctx, svc, "budgets.json"); err != nil {
 		log.Fatalf("load budgets: %v", err)
 	}
 
-	budgets, err := ledger.ListBudgets()
+	budgets, err := svc.ListBudgets(ctx)
 	if err != nil {
 		log.Fatalf("list budgets: %v", err)
 	}
@@ -34,7 +35,7 @@ func main() {
 		fmt.Printf("  %-12s %10.2f\n", b.Category, b.Limit)
 	}
 
-	txs, err := ledger.ListTransactions()
+	txs, err := svc.ListTransactions(ctx)
 	if err != nil {
 		log.Fatalf("list transactions: %v", err)
 	}
@@ -50,7 +51,7 @@ func main() {
 	to := n.Format("2006-01-02")
 	for i := 1; i <= 2; i++ {
 		start := time.Now()
-		rep, err := ledger.GetReportSummary(ctx, from, to)
+		rep, err := svc.GetReportSummary(ctx, from, to)
 		if err != nil {
 			log.Fatalf("report: %v", err)
 		}
@@ -62,12 +63,12 @@ func main() {
 	}
 }
 
-func loadBudgetsFromFile(path string) error {
+func loadBudgetsFromFile(ctx context.Context, svc ledger.Service, path string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open %s: %w", path, err)
 	}
 	defer f.Close()
 
-	return ledger.LoadBudgets(bufio.NewReader(f))
+	return ledger.LoadBudgets(ctx, svc, bufio.NewReader(f))
 }

@@ -1,9 +1,9 @@
-package ledger
+package domain
 
 import (
-	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Validatable — контракт для структур, которые умеют проверять свои поля.
@@ -11,14 +11,6 @@ import (
 type Validatable interface {
 	Validate() error
 }
-
-var (
-	ErrInvalidAmount   = errors.New("amount must be positive")
-	ErrInvalidLimit    = errors.New("limit must be positive")
-	ErrEmptyCategory   = errors.New("category must not be empty")
-	ErrEmptyDate       = errors.New("date must be set")
-	ErrDateInTheFuture = errors.New("date must not be in the future")
-)
 
 func (t Transaction) Validate() error {
 	if t.Amount <= 0 {
@@ -30,7 +22,7 @@ func (t Transaction) Validate() error {
 	if t.Date.IsZero() {
 		return fmt.Errorf("transaction: %w", ErrEmptyDate)
 	}
-	if t.Date.After(now()) {
+	if t.Date.After(time.Now()) {
 		return fmt.Errorf("transaction: %w", ErrDateInTheFuture)
 	}
 	return nil
