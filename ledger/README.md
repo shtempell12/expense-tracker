@@ -115,6 +115,7 @@ goose -dir ./ledger/migrations postgres "$DATABASE_URL" status  # посмотр
 | `REDIS_ADDR` | `localhost:6379` | |
 | `REDIS_DB` | `0` | |
 | `REDIS_PASSWORD` | пусто | |
+| `REPORT_SIMULATED_DELAY` | пусто | искусственная задержка на категорию в отчёте (демо heartbeat/таймаутов), например `700ms` |
 
 Если PostgreSQL недоступен, Ledger пишет понятную ошибку и завершается.
 Если недоступен Redis — работает дальше без кеша (пишет предупреждение в лог).
@@ -138,6 +139,28 @@ ledger: connected to Redis localhost:6379 (db 0)
 report 2026-11-01..2026-11-25: cache miss
 report 2026-11-01..2026-11-25: cache hit
 ```
+
+## Конкурентный расчёт отчёта
+
+`GetReportSummary(ctx, from, to)` (`internal/service/report.go`):
+
+1. берёт категории за период (`SELECT DISTINCT category ...`) и добавляет к
+   ним категории с бюджетом;
+2. для каждой категории запускает горутину, которая считает
+   `SUM(amount)` за период (`QueryRowContext` с тем же `ctx`);
+3. ждёт всех через `sync.WaitGroup`; каждая горутина пишет только в свою
+   ячейку среза, результаты собираются в map после `Wait()` — гонок нет
+   (проверено `go test -race`);
+4. пока идёт расчёт, фоновая горутина с `time.Ticker` (300 мс) пишет в лог
+   `report: calculating N categories...`. После расчёта или при отмене
+   контекста тикер останавливается, а горутина завершается — метод ждёт её
+   выхода перед возвратом;
+5. если `ctx` отменён или истёк дедлайн, горутины выходят сразу, SQL-запросы
+   прерываются драйвером, метод возвращает `context.DeadlineExceeded` /
+   `context.Canceled`.
+
+Все обращения к базе в репозиториях идут через `QueryContext`,
+`QueryRowContext` и `ExecContext` с контекстом запроса.
 
 ## Кеш
 

@@ -30,9 +30,19 @@ func main() {
 	if port := os.Getenv("HTTP_PORT"); port != "" {
 		addr = ":" + port
 	}
+	timeout := api.DefaultRequestTimeout
+	if v := os.Getenv("REQUEST_TIMEOUT"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			log.Fatalf("REQUEST_TIMEOUT must be a positive duration like 2s or 50ms, got %q", v)
+		}
+		timeout = d
+	}
+	log.Printf("request timeout: %s", timeout)
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.NewRouter(svc),
+		Handler:           api.NewRouter(svc, timeout),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

@@ -92,17 +92,41 @@ func (r *ExpenseRepo) SumByCategory(_ context.Context, category string) (float64
 	return sum, nil
 }
 
-func (r *ExpenseRepo) SumByCategoryInPeriod(_ context.Context, from, to time.Time) (map[string]float64, error) {
+func (r *ExpenseRepo) ListCategories(ctx context.Context, from, to time.Time) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	out := map[string]float64{}
+	seen := map[string]bool{}
+	out := []string{}
 	for _, t := range r.txs {
-		y, m, d := t.Date.Date()
-		day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-		if day.Before(from) || day.After(to) {
-			continue
+		if inPeriod(t.Date, from, to) && !seen[t.Category] {
+			seen[t.Category] = true
+			out = append(out, t.Category)
 		}
-		out[t.Category] += t.Amount
 	}
+	sort.Strings(out)
 	return out, nil
+}
+
+func (r *ExpenseRepo) SumByCategoryInPeriod(ctx context.Context, category string, from, to time.Time) (float64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var sum float64
+	for _, t := range r.txs {
+		if t.Category == category && inPeriod(t.Date, from, to) {
+			sum += t.Amount
+		}
+	}
+	return sum, nil
+}
+
+func inPeriod(date, from, to time.Time) bool {
+	y, m, d := date.Date()
+	day := time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	return !day.Before(from) && !day.After(to)
 }

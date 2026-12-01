@@ -51,7 +51,7 @@ func checkErrorBody(t *testing.T, rec *httptest.ResponseRecorder, wantContains s
 
 func newTestRouter() (http.Handler, ledger.Service) {
 	svc := ledger.NewInMemory()
-	return NewRouter(svc), svc
+	return NewRouter(svc, DefaultRequestTimeout), svc
 }
 
 func TestPing(t *testing.T) {

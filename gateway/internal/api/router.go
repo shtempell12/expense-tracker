@@ -2,11 +2,17 @@ package api
 
 import (
 	"net/http"
+	"time"
 
 	"github.com/shtempell12/expense-tracker/ledger"
 )
 
-func NewRouter(svc ledger.Service) http.Handler {
+// NewRouter собирает маршруты. timeout — таймаут на каждый API-запрос
+// (0 — DefaultRequestTimeout).
+func NewRouter(svc ledger.Service, timeout time.Duration) http.Handler {
+	if timeout <= 0 {
+		timeout = DefaultRequestTimeout
+	}
 	h := NewHandlers(svc)
 
 	api := http.NewServeMux()
@@ -21,7 +27,7 @@ func NewRouter(svc ledger.Service) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ping", h.Ping)
-	mux.Handle("/api/", http.StripPrefix("/api", api))
+	mux.Handle("/api/", http.StripPrefix("/api", Timeout(timeout)(api)))
 	mux.HandleFunc("/", notFound)
 
 	return Logging(JSONContentType(mux))

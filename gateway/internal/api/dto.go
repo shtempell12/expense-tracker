@@ -82,9 +82,12 @@ type CategoryReportResponse struct {
 }
 
 type ReportResponse struct {
-	From       string                   `json:"from"`
-	To         string                   `json:"to"`
-	Total      float64                  `json:"total"`
+	From  string  `json:"from"`
+	To    string  `json:"to"`
+	Total float64 `json:"total"`
+	// ByCategory — суммы по категориям: {"еда": 1234.56, "транспорт": 789}
+	ByCategory map[string]float64 `json:"by_category"`
+	// Categories — подробно: сумма, лимит бюджета и процент его выполнения
 	Categories []CategoryReportResponse `json:"categories"`
 }
 
@@ -93,9 +96,11 @@ func NewReportResponse(r ledger.ReportSummary) ReportResponse {
 		From:       r.From,
 		To:         r.To,
 		Total:      r.Total,
+		ByCategory: make(map[string]float64, len(r.Categories)),
 		Categories: make([]CategoryReportResponse, 0, len(r.Categories)),
 	}
 	for _, c := range r.Categories {
+		resp.ByCategory[c.Category] = c.Spent
 		resp.Categories = append(resp.Categories, CategoryReportResponse(c))
 	}
 	return resp

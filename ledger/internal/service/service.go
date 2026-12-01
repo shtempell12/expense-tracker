@@ -35,17 +35,54 @@ const (
 	budgetsTTL   = 30 * time.Second
 	reportPrefix = "report:summary:"
 	reportTTL    = 30 * time.Second
+
+	defaultHeartbeat = 300 * time.Millisecond
 )
 
 type ledgerService struct {
 	budgets  domain.BudgetRepository
 	expenses domain.ExpenseRepository
 	cache    Cache // может быть nil — тогда без кеша
+
+	heartbeat     time.Duration                 // как часто писать в лог во время расчёта отчёта
+	categoryDelay time.Duration                 // искусственная задержка на категорию (для демо таймаутов)
+	logf          func(format string, a ...any) // куда писать лог
+}
+
+type Option func(*ledgerService)
+
+// WithHeartbeat задаёт интервал heartbeat-лога при расчёте отчёта.
+func WithHeartbeat(d time.Duration) Option {
+	return func(s *ledgerService) {
+		if d > 0 {
+			s.heartbeat = d
+		}
+	}
+}
+
+// WithCategoryDelay добавляет задержку в расчёт каждой категории.
+// Нужна только чтобы показать heartbeat и обрыв по таймауту.
+func WithCategoryDelay(d time.Duration) Option {
+	return func(s *ledgerService) { s.categoryDelay = d }
+}
+
+func WithLogger(logf func(format string, a ...any)) Option {
+	return func(s *ledgerService) { s.logf = logf }
 }
 
 // New собирает сервис из репозиториев. cache можно передать nil.
-func New(budgets domain.BudgetRepository, expenses domain.ExpenseRepository, cache Cache) Service {
-	return &ledgerService{budgets: budgets, expenses: expenses, cache: cache}
+func New(budgets domain.BudgetRepository, expenses domain.ExpenseRepository, cache Cache, opts ...Option) Service {
+	s := &ledgerService{
+		budgets:   budgets,
+		expenses:  expenses,
+		cache:     cache,
+		heartbeat: defaultHeartbeat,
+		logf:      log.Printf,
+	}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
 func (s *ledgerService) SetBudget(ctx context.Context, b domain.Budget) (domain.Budget, error) {
@@ -135,14 +172,14 @@ func (s *ledgerService) cacheGet(ctx context.Context, key string, dst any) bool 
 	}
 	data, ok, err := s.cache.Get(ctx, key)
 	if err != nil {
-		log.Printf("cache get %s: %v", key, err)
+		s.logf("cache get %s: %v", key, err)
 		return false
 	}
 	if !ok {
 		return false
 	}
 	if err := json.Unmarshal(data, dst); err != nil {
-		log.Printf("cache decode %s: %v", key, err)
+		s.logf("cache decode %s: %v", key, err)
 		return false
 	}
 	return true
@@ -154,11 +191,11 @@ func (s *ledgerService) cacheSet(ctx context.Context, key string, v any, ttl tim
 	}
 	data, err := json.Marshal(v)
 	if err != nil {
-		log.Printf("cache encode %s: %v", key, err)
+		s.logf("cache encode %s: %v", key, err)
 		return
 	}
 	if err := s.cache.Set(ctx, key, data, ttl); err != nil {
-		log.Printf("cache set %s: %v", key, err)
+		s.logf("cache set %s: %v", key, err)
 	}
 }
 
@@ -167,7 +204,7 @@ func (s *ledgerService) invalidate(ctx context.Context, keys ...string) {
 		return
 	}
 	if err := s.cache.Delete(ctx, keys...); err != nil {
-		log.Printf("cache delete: %v", err)
+		s.logf("cache delete: %v", err)
 	}
 }
 
@@ -176,6 +213,6 @@ func (s *ledgerService) invalidatePrefix(ctx context.Context, prefix string) {
 		return
 	}
 	if err := s.cache.DeletePrefix(ctx, prefix); err != nil {
-		log.Printf("cache delete %s*: %v", prefix, err)
+		s.logf("cache delete %s*: %v", prefix, err)
 	}
 }

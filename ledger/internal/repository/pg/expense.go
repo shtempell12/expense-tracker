@@ -56,27 +56,33 @@ func (r *ExpenseRepo) SumByCategory(ctx context.Context, category string) (float
 	return sum, err
 }
 
-func (r *ExpenseRepo) SumByCategoryInPeriod(ctx context.Context, from, to time.Time) (map[string]float64, error) {
+func (r *ExpenseRepo) ListCategories(ctx context.Context, from, to time.Time) ([]string, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT category, SUM(amount) FROM expenses
+		SELECT DISTINCT category FROM expenses
 		WHERE date BETWEEN $1 AND $2
-		GROUP BY category`,
+		ORDER BY category`,
 		from.Format(dateLayout), to.Format(dateLayout))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 
-	out := map[string]float64{}
+	out := []string{}
 	for rows.Next() {
-		var (
-			cat string
-			sum float64
-		)
-		if err := rows.Scan(&cat, &sum); err != nil {
+		var cat string
+		if err := rows.Scan(&cat); err != nil {
 			return nil, err
 		}
-		out[cat] = sum
+		out = append(out, cat)
 	}
 	return out, rows.Err()
+}
+
+func (r *ExpenseRepo) SumByCategoryInPeriod(ctx context.Context, category string, from, to time.Time) (float64, error) {
+	var sum float64
+	err := r.db.QueryRowContext(ctx, `
+		SELECT COALESCE(SUM(amount), 0) FROM expenses
+		WHERE category = $1 AND date BETWEEN $2 AND $3`,
+		category, from.Format(dateLayout), to.Format(dateLayout)).Scan(&sum)
+	return sum, err
 }

@@ -292,3 +292,102 @@ HTTP-контракты, коды ответов и формат ошибок н
 
 Покрытие: `domain` — 100%, `service` — ~86%, `repository/pg` — ~88%
 (с `TEST_DATABASE_URL`), `gateway/internal/api` — ~90%.
+
+## ДЗ 9 — конкурентность и context
+
+**Ledger** считает отчёт параллельно: горутина на каждую категорию,
+`sync.WaitGroup`, результаты собираются без гонок после `Wait()`. Во время
+расчёта работает heartbeat на `time.Ticker`. Контекст запроса пробрасывается
+во все SQL-вызовы, при отмене расчёт обрывается по `ctx.Done()`. Подробнее —
+в [ledger/README.md](ledger/README.md#конкурентный-расчёт-отчёта).
+
+**Gateway**: middleware `Timeout` (`gateway/internal/api/middleware.go`)
+ставит `context.WithTimeout` на каждый запрос к `/api/...`.
+
+### Отчёт
+
+`GET /api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+```bash
+curl "http://localhost:8080/api/reports/summary?from=2026-11-01&to=2026-11-30"
+```
+
+```json
+{
+  "from": "2026-11-01",
+  "to": "2026-11-30",
+  "total": 2250,
+  "by_category": {"еда": 450, "кафе": 600, "развлечения": 0, "транспорт": 1200},
+  "categories": [
+    {"category": "транспорт", "spent": 1200, "limit": 2000, "percent": 60},
+    {"category": "кафе", "spent": 600, "limit": 1500, "percent": 40},
+    {"category": "еда", "spent": 450, "limit": 5000, "percent": 9},
+    {"category": "развлечения", "spent": 0, "limit": 3000, "percent": 0}
+  ]
+}
+```
+
+- `by_category` — суммы трат по категориям;
+- `categories` — то же подробно: лимит бюджета и процент его выполнения;
+- без `from`/`to`, с датой не в формате `YYYY-MM-DD` или если `from > to` —
+  **400** с описанием ошибки;
+- при таймауте — **504** `{"error":"request timeout"}`.
+
+### Таймауты запросов
+
+| | |
+|---|---|
+| По умолчанию | **2 секунды** (`api.DefaultRequestTimeout`) |
+| Как поменять | переменная окружения `REQUEST_TIMEOUT` (`500ms`, `5s`, ...) |
+| Что вернёт API | **504 Gateway Timeout** и `{"error":"request timeout"}` |
+
+Выбран один код — 504 — и для истёкшего дедлайна, и для отменённого
+запроса. Таймаут действует на все `/api/...` эндпоинты; `/ping` его не
+использует.
+
+### Как проверить
+
+Локальная база отвечает за миллисекунды, поэтому для наглядности есть
+`REPORT_SIMULATED_DELAY` — искусственная задержка на каждую категорию
+(только для демонстрации).
+
+```bash
+# нормальный таймаут: 200, в логе heartbeat
+REQUEST_TIMEOUT=2s REPORT_SIMULATED_DELAY=700ms go run ./gateway
+curl -i "http://localhost:8080/api/reports/summary?from=2026-11-01&to=2026-11-30"
+```
+
+```
+report 2026-11-01..2026-11-30: cache miss
+report: calculating 4 categories... 301ms
+report: calculating 4 categories... 601ms
+report: heartbeat stopped: done in 712ms
+GET /api/reports/summary 200 719.7ms
+```
+
+```bash
+# маленький таймаут: 504 через ~100 мс, расчёт обрывается
+REQUEST_TIMEOUT=100ms REPORT_SIMULATED_DELAY=700ms go run ./gateway
+curl -i "http://localhost:8080/api/reports/summary?from=2026-10-01&to=2026-11-30"
+```
+
+```
+report 2026-10-01..2026-11-30: cache miss
+report: heartbeat stopped: context deadline exceeded
+report: calculation aborted: context deadline exceeded
+GET /reports/summary: request aborted: context deadline exceeded
+GET /api/reports/summary 504 101.8ms
+```
+
+Ответ приходит через ~100 мс, а не через 700 — горутины не ждут
+задержку, тикер остановлен, сервер продолжает отвечать на другие запросы.
+Если повторять запрос с тем же периодом, он может взяться из кеша Redis,
+поэтому для проверки удобно менять `from`.
+
+Тесты на это: `ledger/internal/service/report_concurrency_test.go`
+(параллельность, отмена, остановка heartbeat, отсутствие утечек горутин) и
+`gateway/internal/api/timeout_test.go` (504 при таймауте, middleware).
+
+```bash
+go test ./gateway/... ./ledger/... -race
+```

@@ -23,6 +23,8 @@ type ExpenseRepository interface {
 	List(ctx context.Context) ([]Transaction, error)
 	// SumByCategory — сумма всех трат категории.
 	SumByCategory(ctx context.Context, category string) (float64, error)
-	// SumByCategoryInPeriod — суммы трат по категориям за [from, to].
-	SumByCategoryInPeriod(ctx context.Context, from, to time.Time) (map[string]float64, error)
+	// ListCategories — категории, по которым были траты за [from, to].
+	ListCategories(ctx context.Context, from, to time.Time) ([]string, error)
+	// SumByCategoryInPeriod — сумма трат одной категории за [from, to].
+	SumByCategoryInPeriod(ctx context.Context, category string, from, to time.Time) (float64, error)
 }

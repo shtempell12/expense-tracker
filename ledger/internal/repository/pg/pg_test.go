@@ -2,6 +2,7 @@ package pg
 
 import (
 	"context"
+	"errors"
 	"os"
 	"testing"
 	"time"
@@ -114,11 +115,22 @@ func TestExpenseRepo(t *testing.T) {
 		t.Errorf("SumByCategory(missing) = %v", sum)
 	}
 
-	byCat, err := expenses.SumByCategoryInPeriod(ctx, day("2025-09-01"), day("2025-09-30"))
-	if err != nil {
-		t.Fatal(err)
+	from, to := day("2025-09-01"), day("2025-09-30")
+	cats, err := expenses.ListCategories(ctx, from, to)
+	if err != nil || len(cats) != 2 || cats[0] != "еда" || cats[1] != "кафе" {
+		t.Errorf("ListCategories = %v, %v", cats, err)
 	}
-	if len(byCat) != 2 || byCat["еда"] != 550.25 || byCat["кафе"] != 70 {
-		t.Errorf("SumByCategoryInPeriod = %v", byCat)
+	if sum, err := expenses.SumByCategoryInPeriod(ctx, "еда", from, to); err != nil || sum != 550.25 {
+		t.Errorf("SumByCategoryInPeriod(еда) = %v, %v", sum, err)
+	}
+	if sum, _ := expenses.SumByCategoryInPeriod(ctx, "кафе", from, to); sum != 70 {
+		t.Errorf("SumByCategoryInPeriod(кафе) = %v", sum)
+	}
+
+	// отменённый контекст прерывает SQL
+	cctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err := expenses.SumByCategoryInPeriod(cctx, "еда", from, to); !errors.Is(err, context.Canceled) {
+		t.Errorf("with cancelled ctx: err = %v, want context.Canceled", err)
 	}
 }

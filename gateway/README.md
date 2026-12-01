@@ -37,7 +37,8 @@ REDIS_ADDR=localhost:6379 \
 go run .
 ```
 
-Порт — `8080` (можно поменять через `HTTP_PORT`).
+Порт — `8080` (можно поменять через `HTTP_PORT`), таймаут запроса —
+`REQUEST_TIMEOUT` (по умолчанию `2s`).
 
 ## Эндпоинты
 
@@ -48,6 +49,9 @@ go run .
 | GET | `/api/transactions` | 200 |
 | POST | `/api/budgets` | 201, 400, 500 |
 | GET | `/api/budgets` | 200 |
-| GET | `/api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | 200, 400, 500 |
+| GET | `/api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | 200, 400, 500, 504 |
+
+Любой `/api/...` запрос может вернуть **504** `{"error":"request timeout"}`,
+если не уложился в `REQUEST_TIMEOUT` (по умолчанию 2s).
 
 Примеры cURL — в корневом [README](../README.md).

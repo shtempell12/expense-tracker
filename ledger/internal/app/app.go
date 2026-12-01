@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"os"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
@@ -19,15 +21,29 @@ import (
 type Config struct {
 	DatabaseURL string
 	Redis       *redis.Options
+
+	// ReportDelay — искусственная задержка расчёта каждой категории в
+	// отчёте. Только для демонстрации heartbeat и таймаутов, по умолчанию 0.
+	ReportDelay time.Duration
 }
 
-// ConfigFromEnv: DATABASE_URL (или DB_*), REDIS_ADDR, REDIS_DB, REDIS_PASSWORD.
+// ConfigFromEnv: DATABASE_URL (или DB_*), REDIS_ADDR, REDIS_DB, REDIS_PASSWORD,
+// REPORT_SIMULATED_DELAY (например "500ms").
 func ConfigFromEnv() (Config, error) {
 	redisOpts, err := cache.Config()
 	if err != nil {
 		return Config{}, err
 	}
-	return Config{DatabaseURL: db.DSN(), Redis: redisOpts}, nil
+	cfg := Config{DatabaseURL: db.DSN(), Redis: redisOpts}
+
+	if v := os.Getenv("REPORT_SIMULATED_DELAY"); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil {
+			return Config{}, fmt.Errorf("REPORT_SIMULATED_DELAY must be a duration like 500ms, got %q", v)
+		}
+		cfg.ReportDelay = d
+	}
+	return cfg, nil
 }
 
 // New подключается к PostgreSQL (обязательно) и Redis (если доступен)
@@ -61,7 +77,13 @@ func New(ctx context.Context, cfg Config) (service.Service, func(), error) {
 		}
 	}
 
-	svc := service.New(pg.NewBudgetRepo(conn), pg.NewExpenseRepo(conn), c)
+	var opts []service.Option
+	if cfg.ReportDelay > 0 {
+		log.Printf("ledger: REPORT_SIMULATED_DELAY=%s (demo mode)", cfg.ReportDelay)
+		opts = append(opts, service.WithCategoryDelay(cfg.ReportDelay))
+	}
+
+	svc := service.New(pg.NewBudgetRepo(conn), pg.NewExpenseRepo(conn), c, opts...)
 	return svc, closeAll, nil
 }
 
