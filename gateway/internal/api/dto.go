@@ -105,3 +105,22 @@ func NewReportResponse(r ledger.ReportSummary) ReportResponse {
 	}
 	return resp
 }
+
+type BulkErrorResponse struct {
+	Index int    `json:"index"`
+	Error string `json:"error"`
+}
+
+type BulkImportResponse struct {
+	Total    int                 `json:"total"`
+	Accepted int                 `json:"accepted"`
+	Rejected int                 `json:"rejected"`
+	Errors   []BulkErrorResponse `json:"errors"`
+}
+
+// BulkTimeoutResponse — ответ 504 при прерванном импорте: ошибка и то,
+// что успели обработать.
+type BulkTimeoutResponse struct {
+	Error   string             `json:"error"`
+	Partial BulkImportResponse `json:"partial"`
+}

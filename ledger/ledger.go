@@ -19,6 +19,13 @@ type (
 	ReportSummary  = domain.ReportSummary
 	CategoryReport = domain.CategoryReport
 	Validatable    = domain.Validatable
+	ImportSummary  = domain.ImportSummary
+	ImportError    = domain.ImportError
+)
+
+const (
+	DefaultImportWorkers = service.DefaultImportWorkers
+	MaxImportWorkers     = service.MaxImportWorkers
 )
 
 var (

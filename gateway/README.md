@@ -47,6 +47,7 @@ go run .
 | GET | `/ping` | 200 |
 | POST | `/api/transactions` | 201, 400, 409, 500 |
 | GET | `/api/transactions` | 200 |
+| POST | `/api/transactions/bulk?workers=N` | 200, 400, 504 |
 | POST | `/api/budgets` | 201, 400, 500 |
 | GET | `/api/budgets` | 200 |
 | GET | `/api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD` | 200, 400, 500, 504 |

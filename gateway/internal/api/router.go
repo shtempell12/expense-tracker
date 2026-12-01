@@ -19,6 +19,8 @@ func NewRouter(svc ledger.Service, timeout time.Duration) http.Handler {
 	api.HandleFunc("POST /transactions", h.CreateTransaction)
 	api.HandleFunc("GET /transactions", h.ListTransactions)
 	api.HandleFunc("/transactions", methodNotAllowed)
+	api.HandleFunc("POST /transactions/bulk", h.BulkCreateTransactions)
+	api.HandleFunc("/transactions/bulk", methodNotAllowed)
 	api.HandleFunc("POST /budgets", h.CreateBudget)
 	api.HandleFunc("GET /budgets", h.ListBudgets)
 	api.HandleFunc("/budgets", methodNotAllowed)

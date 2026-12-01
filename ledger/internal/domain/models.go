@@ -33,3 +33,17 @@ type ReportSummary struct {
 	// FromCache — отчёт взят из кеша. В сам кеш не сохраняется.
 	FromCache bool `json:"-"`
 }
+
+// ImportError — ошибка импорта одного элемента пакета.
+type ImportError struct {
+	Index int    // индекс элемента во входном массиве
+	Error string // причина отказа
+}
+
+// ImportSummary — итог пакетного импорта транзакций.
+type ImportSummary struct {
+	Total    int
+	Accepted int
+	Rejected int
+	Errors   []ImportError // отсортированы по Index
+}

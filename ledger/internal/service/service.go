@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"sync"
 	"time"
 
 	"github.com/shtempell12/expense-tracker/ledger/internal/domain"
@@ -20,6 +21,7 @@ type Service interface {
 	AddTransaction(ctx context.Context, tx domain.Transaction) (domain.Transaction, error)
 	ListTransactions(ctx context.Context) ([]domain.Transaction, error)
 	GetReportSummary(ctx context.Context, from, to string) (domain.ReportSummary, error)
+	ImportTransactions(ctx context.Context, txs []domain.Transaction, workers int) (domain.ImportSummary, error)
 }
 
 // Cache — key-value кеш с TTL (реализация — Redis в internal/cache).
@@ -37,6 +39,7 @@ const (
 	reportTTL    = 30 * time.Second
 
 	defaultHeartbeat = 300 * time.Millisecond
+	insertTimeout    = 5 * time.Second
 )
 
 type ledgerService struct {
@@ -47,6 +50,11 @@ type ledgerService struct {
 	heartbeat     time.Duration                 // как часто писать в лог во время расчёта отчёта
 	categoryDelay time.Duration                 // искусственная задержка на категорию (для демо таймаутов)
 	logf          func(format string, a ...any) // куда писать лог
+
+	// locks — мьютекс на категорию: проверка бюджета и вставка должны
+	// идти атомарно, иначе параллельные запросы вместе превысят лимит.
+	locksMu sync.Mutex
+	locks   map[string]*sync.Mutex
 }
 
 type Option func(*ledgerService)
@@ -78,6 +86,7 @@ func New(budgets domain.BudgetRepository, expenses domain.ExpenseRepository, cac
 		cache:     cache,
 		heartbeat: defaultHeartbeat,
 		logf:      log.Printf,
+		locks:     map[string]*sync.Mutex{},
 	}
 	for _, o := range opts {
 		o(s)
@@ -92,8 +101,8 @@ func (s *ledgerService) SetBudget(ctx context.Context, b domain.Budget) (domain.
 	if err := s.budgets.Upsert(ctx, b); err != nil {
 		return domain.Budget{}, fmt.Errorf("upsert budget: %w", err)
 	}
-	s.invalidate(ctx, budgetsKey)
-	s.invalidatePrefix(ctx, reportPrefix)
+	s.invalidate(context.WithoutCancel(ctx), budgetsKey)
+	s.invalidatePrefix(context.WithoutCancel(ctx), reportPrefix)
 	return b, nil
 }
 
@@ -113,9 +122,24 @@ func (s *ledgerService) ListBudgets(ctx context.Context) ([]domain.Budget, error
 // AddTransaction: валидация, затем правило бюджета — сумма трат категории
 // вместе с новой транзакцией не должна превышать лимит.
 func (s *ledgerService) AddTransaction(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
+	created, err := s.addTransaction(ctx, tx)
+	if err != nil {
+		return domain.Transaction{}, err
+	}
+	// новая трата меняет отчёты — сбрасываем их кеш
+	s.invalidatePrefix(context.WithoutCancel(ctx), reportPrefix)
+	return created, nil
+}
+
+// addTransaction — общая часть для одиночного и пакетного добавления,
+// без сброса кеша.
+func (s *ledgerService) addTransaction(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
 	if err := tx.Validate(); err != nil {
 		return domain.Transaction{}, err
 	}
+
+	unlock := s.lockCategory(tx.Category)
+	defer unlock()
 
 	b, ok, err := s.budgets.GetByCategory(ctx, tx.Category)
 	if err != nil {
@@ -132,14 +156,34 @@ func (s *ledgerService) AddTransaction(ctx context.Context, tx domain.Transactio
 		}
 	}
 
-	id, err := s.expenses.Add(ctx, tx)
+	// Новую запись после отмены не начинаем. А начатый INSERT доводим до
+	// конца: иначе при отмене посреди запроса строка может сохраниться в
+	// базе, а вызывающий получит ошибку и не учтёт её в сводке.
+	if err := ctx.Err(); err != nil {
+		return domain.Transaction{}, err
+	}
+	insertCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), insertTimeout)
+	defer cancel()
+
+	id, err := s.expenses.Add(insertCtx, tx)
 	if err != nil {
 		return domain.Transaction{}, fmt.Errorf("add transaction: %w", err)
 	}
 	tx.ID = id
-
-	s.invalidatePrefix(ctx, reportPrefix)
 	return tx, nil
+}
+
+func (s *ledgerService) lockCategory(category string) func() {
+	s.locksMu.Lock()
+	m, ok := s.locks[category]
+	if !ok {
+		m = &sync.Mutex{}
+		s.locks[category] = m
+	}
+	s.locksMu.Unlock()
+
+	m.Lock()
+	return m.Unlock
 }
 
 func (s *ledgerService) ListTransactions(ctx context.Context) ([]domain.Transaction, error) {

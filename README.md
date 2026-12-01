@@ -391,3 +391,85 @@ GET /api/reports/summary 504 101.8ms
 ```bash
 go test ./gateway/... ./ledger/... -race
 ```
+
+## ДЗ 10 — пакетный импорт: каналы и worker-pool
+
+### `POST /api/transactions/bulk?workers=N`
+
+Тело — JSON-массив транзакций в том же формате, что и у `POST /api/transactions`.
+Ledger обрабатывает их пулом из N воркеров (`jobs` → воркеры → `results` →
+коллектор), подробности — в [ledger/README.md](ledger/README.md#пакетный-импорт-worker-pool).
+
+| Параметр | По умолчанию | Ограничения |
+|---|---|---|
+| `workers` | 4 | от 1 до 32, иначе 400 |
+| размер пакета | — | до 10 000 элементов и 5 МБ |
+
+**Ответ 200** — даже если часть элементов отклонена:
+
+```json
+{
+  "total": 5,
+  "accepted": 2,
+  "rejected": 3,
+  "errors": [
+    {"index": 1, "error": "transaction: amount must be positive, got 0.00"},
+    {"index": 2, "error": "date must be in format YYYY-MM-DD, got \"10.11.2026\""},
+    {"index": 3, "error": "budget exceeded: category \"еда\", limit 1000.00, spent 450.00, new 600.00"}
+  ]
+}
+```
+
+`index` — позиция элемента во входном массиве, ошибки отсортированы по нему.
+
+**Другие коды:**
+
+- **400** — тело не JSON-массив, массив пустой, неверный `workers`;
+- **504** — импорт не уложился в `REQUEST_TIMEOUT` (см. ДЗ 9). В ответе
+  ошибка и то, что успели сохранить:
+
+```json
+{"error": "request timeout", "partial": {"total": 5000, "accepted": 1049, "rejected": 0, "errors": []}}
+```
+
+### Примеры
+
+```bash
+curl -X POST http://localhost:8080/api/budgets \
+  -H "Content-Type: application/json" -d '{"category":"еда","limit":1000}'
+
+curl -X POST "http://localhost:8080/api/transactions/bulk?workers=3" \
+  -H "Content-Type: application/json" \
+  -d '[
+    {"amount":450,"category":"еда","description":"ланч","date":"2026-11-10"},
+    {"amount":0,"category":"еда","date":"2026-11-10"},
+    {"amount":100,"category":"кафе","date":"10.11.2026"},
+    {"amount":600,"category":"еда","date":"2026-11-11"},
+    {"amount":300,"category":"транспорт","date":"2026-11-12"}
+  ]'
+
+# большой пакет из файла
+curl -X POST "http://localhost:8080/api/transactions/bulk?workers=8" \
+  -H "Content-Type: application/json" --data-binary @transactions.json
+```
+
+### Проверка гонок
+
+```bash
+go test ./gateway/... ./ledger/... -race
+```
+
+Что проверяют тесты (`ledger/internal/service/import_test.go`,
+`gateway/internal/api/bulk_test.go`):
+
+- сводка и индексы ошибок при частичных отказах;
+- бюджет 100 и 50 транзакций по 10 через 16 воркеров — принято ровно 10
+  (20 повторов);
+- отмена по таймауту: частичный результат, выход за миллисекунды, горутины
+  не остаются висеть;
+- 504 с `partial` в Gateway.
+
+Вручную: Gateway, собранный с `-race`, на PostgreSQL — 3000 транзакций с
+`workers=8` импортировались за ~0.5 с, бюджет категории заполнился ровно до
+лимита, детектор гонок ничего не нашёл. С маленьким таймаутом приходит 504, и
+число `accepted` в `partial` совпадает с количеством строк в базе.

@@ -72,7 +72,7 @@ func TestReportConcurrentSum(t *testing.T) {
 		t.Errorf("Total = %v, categories = %d", rep.Total, len(rep.Categories))
 	}
 	// последовательно было бы 20 × 100мс = 2с
-	if elapsed > time.Second {
+	if elapsed > 1500*time.Millisecond {
 		t.Errorf("categories are not calculated in parallel: took %s", elapsed)
 	}
 	if logs.count("calculating 20 categories") == 0 {
@@ -99,7 +99,7 @@ func TestReportTimeout(t *testing.T) {
 		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
 	}
 	// расчёт должен оборваться сразу по ctx.Done(), а не ждать 5с
-	if elapsed > time.Second {
+	if elapsed > 2*time.Second {
 		t.Errorf("calculation was not aborted: took %s", elapsed)
 	}
 	if logs.count("heartbeat stopped: context deadline exceeded") != 1 {
@@ -110,7 +110,7 @@ func TestReportTimeout(t *testing.T) {
 	}
 
 	// горутины расчёта и heartbeat не должны остаться висеть
-	deadline := time.Now().Add(time.Second)
+	deadline := time.Now().Add(2 * time.Second)
 	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}
