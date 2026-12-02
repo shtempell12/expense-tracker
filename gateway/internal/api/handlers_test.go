@@ -1,14 +1,11 @@
 package api
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
-
-	"github.com/shtempell12/expense-tracker/ledger"
 )
 
 const jsonContentType = "application/json; charset=utf-8"
@@ -49,13 +46,14 @@ func checkErrorBody(t *testing.T, rec *httptest.ResponseRecorder, wantContains s
 	}
 }
 
-func newTestRouter() (http.Handler, ledger.Service) {
-	svc := ledger.NewInMemory()
-	return NewRouter(svc, DefaultRequestTimeout), svc
+func newTestRouter(t *testing.T) (http.Handler, *fakeLedger) {
+	t.Helper()
+	f := newFakeLedger()
+	return NewRouter(startFake(t, f), nil, DefaultRequestTimeout), f
 }
 
 func TestPing(t *testing.T) {
-	router, _ := newTestRouter()
+	router, _ := newTestRouter(t)
 	rec := doRequest(t, router, http.MethodGet, "/ping", "")
 	checkResponse(t, rec, http.StatusOK)
 	if got := decode[map[string]string](t, rec)["message"]; got != "pong" {
@@ -65,7 +63,7 @@ func TestPing(t *testing.T) {
 
 func TestBudgetsAPI(t *testing.T) {
 	t.Run("ok", func(t *testing.T) {
-		router, _ := newTestRouter()
+		router, _ := newTestRouter(t)
 
 		rec := doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":5000}`)
 		checkResponse(t, rec, http.StatusCreated)
@@ -83,7 +81,7 @@ func TestBudgetsAPI(t *testing.T) {
 	})
 
 	t.Run("upsert", func(t *testing.T) {
-		router, _ := newTestRouter()
+		router, _ := newTestRouter(t)
 
 		doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":1000}`)
 		doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":2000}`)
@@ -95,7 +93,7 @@ func TestBudgetsAPI(t *testing.T) {
 	})
 
 	t.Run("empty list", func(t *testing.T) {
-		router, _ := newTestRouter()
+		router, _ := newTestRouter(t)
 		rec := doRequest(t, router, http.MethodGet, "/api/budgets", "")
 		checkResponse(t, rec, http.StatusOK)
 		if body := strings.TrimSpace(rec.Body.String()); body != "[]" {
@@ -114,13 +112,13 @@ func TestBudgetsAPI(t *testing.T) {
 	}
 	for _, tt := range bad {
 		t.Run(tt.name, func(t *testing.T) {
-			router, svc := newTestRouter()
+			router, svc := newTestRouter(t)
 
 			rec := doRequest(t, router, http.MethodPost, "/api/budgets", tt.body)
 			checkResponse(t, rec, http.StatusBadRequest)
 			checkErrorBody(t, rec, tt.wantErr)
 
-			if n := len(mustBudgets(t, svc)); n != 0 {
+			if n := svc.budgetCount(); n != 0 {
 				t.Errorf("budget saved despite error, count = %d", n)
 			}
 		})
@@ -130,11 +128,11 @@ func TestBudgetsAPI(t *testing.T) {
 func TestTransactionsAPI(t *testing.T) {
 	var (
 		router http.Handler
-		svc    ledger.Service
+		svc    *fakeLedger
 	)
 	setup := func(t *testing.T) {
 		t.Helper()
-		router, svc = newTestRouter()
+		router, svc = newTestRouter(t)
 		rec := doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":5000}`)
 		checkResponse(t, rec, http.StatusCreated)
 	}
@@ -173,7 +171,7 @@ func TestTransactionsAPI(t *testing.T) {
 			t.Errorf("error = %q, want %q", e.Error, "budget exceeded")
 		}
 
-		if n := len(mustTransactions(t, svc)); n != 1 {
+		if n := svc.txCount(); n != 1 {
 			t.Errorf("transactions count = %d, want 1", n)
 		}
 	})
@@ -209,7 +207,7 @@ func TestTransactionsAPI(t *testing.T) {
 }
 
 func TestNotFoundAndMethodNotAllowed(t *testing.T) {
-	router, _ := newTestRouter()
+	router, _ := newTestRouter(t)
 
 	tests := []struct {
 		name, method, path string
@@ -229,34 +227,8 @@ func TestNotFoundAndMethodNotAllowed(t *testing.T) {
 	}
 }
 
-func TestCreateTransactionRequestToDomain(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		req     CreateTransactionRequest
-		wantErr bool
-	}{
-		{"with date", CreateTransactionRequest{Amount: 1, Category: "еда", Date: "2025-09-10"}, false},
-		{"without date", CreateTransactionRequest{Amount: 1, Category: "еда"}, false},
-		{"bad date", CreateTransactionRequest{Amount: 1, Category: "еда", Date: "2025/09/10"}, true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			tx, err := tt.req.ToDomain()
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if err == nil && tx.Date.IsZero() {
-				t.Error("date is zero")
-			}
-		})
-	}
-}
-
 func TestReportSummaryAPI(t *testing.T) {
-	router, _ := newTestRouter()
+	router, _ := newTestRouter(t)
 
 	doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":5000}`)
 	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":1000,"category":"еда","date":"2025-09-10"}`)
@@ -289,22 +261,4 @@ func TestReportSummaryAPI(t *testing.T) {
 			checkErrorBody(t, rec, "")
 		})
 	}
-}
-
-func mustBudgets(t *testing.T, svc ledger.Service) []ledger.Budget {
-	t.Helper()
-	list, err := svc.ListBudgets(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return list
-}
-
-func mustTransactions(t *testing.T, svc ledger.Service) []ledger.Transaction {
-	t.Helper()
-	list, err := svc.ListTransactions(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return list
 }

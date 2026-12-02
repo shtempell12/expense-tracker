@@ -7,29 +7,31 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/shtempell12/expense-tracker/gateway/internal/api"
-	"github.com/shtempell12/expense-tracker/ledger"
+	"github.com/shtempell12/expense-tracker/gateway/internal/ledgerclient"
 )
+
+const shutdownTimeout = 10 * time.Second
+
+var errShuttingDown = errors.New("shutting down")
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Готовый сервис Ledger из фабрики. Как он хранит данные,
-	// Gateway не знает.
-	svc, closeFn, err := ledger.New(ctx)
+	ledgerAddr := getenv("LEDGER_ADDR", "localhost:50051")
+	client, err := ledgerclient.New(ledgerAddr)
 	if err != nil {
-		log.Fatalf("init ledger: %v", err)
+		log.Fatalf("gateway: %v", err)
 	}
-	defer closeFn()
+	defer client.Close()
+	client.WaitReady(ctx, 10*time.Second)
 
-	addr := ":8080"
-	if port := os.Getenv("HTTP_PORT"); port != "" {
-		addr = ":" + port
-	}
+	addr := ":" + getenv("HTTP_PORT", "8080")
 	timeout := api.DefaultRequestTimeout
 	if v := os.Getenv("REQUEST_TIMEOUT"); v != "" {
 		d, err := time.ParseDuration(v)
@@ -38,26 +40,52 @@ func main() {
 		}
 		timeout = d
 	}
-	log.Printf("request timeout: %s", timeout)
+	log.Printf("gateway: request timeout %s", timeout)
+
+	// во время остановки /ready сразу отвечает 503
+	var shuttingDown atomic.Bool
+	ready := func(ctx context.Context) error {
+		if shuttingDown.Load() {
+			return errShuttingDown
+		}
+		return client.Ready(ctx)
+	}
 
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           api.NewRouter(svc, timeout),
+		Handler:           api.NewRouter(client, ready, timeout),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
+	errCh := make(chan error, 1)
 	go func() {
-		log.Printf("Gateway listening on %s", srv.Addr)
+		log.Printf("gateway: listening on %s", srv.Addr)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			log.Fatal(err)
+			errCh <- err
 		}
 	}()
 
-	<-ctx.Done()
-	log.Println("shutting down")
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	select {
+	case err := <-errCh:
+		log.Fatalf("gateway: %v", err)
+	case <-ctx.Done():
+	}
+
+	// корректное завершение: новые соединения не принимаем, текущие
+	// запросы доделываем, потом закрываем gRPC-соединение (defer)
+	log.Println("gateway: shutting down")
+	shuttingDown.Store(true)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("shutdown: %v", err)
+		log.Printf("gateway: shutdown: %v", err)
 	}
+	log.Println("gateway: stopped")
+}
+
+func getenv(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
 }

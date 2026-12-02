@@ -1,8 +1,9 @@
 # syntax=docker/dockerfile:1
 
 # docker build -t expense-ledger ./ledger
-# Пока ledger используется как библиотека внутри gateway,
-# отдельным контейнером он запустится в ДЗ 12.
+#   /app/ledger                 gRPC-сервер на :50051 (GRPC_PORT)
+#   /app/ledger migrate up      миграции Goose (вшиты в бинарь)
+#   /app/ledger healthcheck     проверка для docker healthcheck
 
 FROM golang:1.26-alpine AS builder
 WORKDIR /src
@@ -18,6 +19,7 @@ RUN apk add --no-cache ca-certificates tzdata \
 WORKDIR /app
 COPY --from=builder /out/ledger /app/ledger
 COPY budgets.json /app/budgets.json
-COPY migrations /app/migrations
 USER app
+ENV GRPC_PORT=50051
+EXPOSE 50051
 CMD ["/app/ledger"]

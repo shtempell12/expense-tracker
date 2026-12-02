@@ -1,34 +1,16 @@
 package api
 
 import (
-	"context"
 	"net/http"
 	"testing"
 	"time"
-
-	"github.com/shtempell12/expense-tracker/ledger"
 )
-
-// slowService — сервис, у которого отчёт считается долго и уважает ctx.
-// Остальные методы берём из обычного in-memory сервиса.
-type slowService struct {
-	ledger.Service
-	delay time.Duration
-}
-
-func (s slowService) GetReportSummary(ctx context.Context, from, to string) (ledger.ReportSummary, error) {
-	select {
-	case <-ctx.Done():
-		return ledger.ReportSummary{}, ctx.Err()
-	case <-time.After(s.delay):
-		return s.Service.GetReportSummary(ctx, from, to)
-	}
-}
 
 func TestReportSummaryTimeout(t *testing.T) {
 	t.Parallel()
-	svc := slowService{Service: ledger.NewInMemory(), delay: 5 * time.Second}
-	router := NewRouter(svc, 50*time.Millisecond)
+	f := newFakeLedger()
+	f.delay = 5 * time.Second
+	router := NewRouter(startFake(t, f), nil, 50*time.Millisecond)
 
 	start := time.Now()
 	rec := doRequest(t, router, http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
@@ -45,18 +27,31 @@ func TestReportSummaryTimeout(t *testing.T) {
 
 func TestReportSummaryWithinTimeout(t *testing.T) {
 	t.Parallel()
-	svc := slowService{Service: ledger.NewInMemory(), delay: 20 * time.Millisecond}
-	router := NewRouter(svc, time.Second)
-
+	f := newFakeLedger()
+	router := NewRouter(startFake(t, f), nil, time.Second)
 	doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":5000}`)
 	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":1234.56,"category":"еда","date":"2025-09-10"}`)
 	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":789,"category":"транспорт","date":"2025-09-11"}`)
+	f.delay = 20 * time.Millisecond
 
 	rec := doRequest(t, router, http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
 	checkResponse(t, rec, http.StatusOK)
 	rep := decode[ReportResponse](t, rec)
 	if rep.ByCategory["еда"] != 1234.56 || rep.ByCategory["транспорт"] != 789 || len(rep.ByCategory) != 2 {
 		t.Errorf("by_category = %v", rep.ByCategory)
+	}
+}
+
+// Дедлайн из Timeout middleware должен дойти до Ledger через gRPC.
+func TestDeadlinePropagatesToLedger(t *testing.T) {
+	t.Parallel()
+	got := make(chan time.Duration, 1)
+	f := &deadlineSpy{got: got}
+	router := NewRouter(startFakeServer(t, f), nil, 700*time.Millisecond)
+	doRequest(t, router, http.MethodGet, "/api/transactions", "")
+	left := <-got
+	if left <= 0 || left > 700*time.Millisecond {
+		t.Errorf("deadline left on ledger side = %s, want (0, 700ms]", left)
 	}
 }
 

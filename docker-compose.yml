@@ -1,3 +1,8 @@
+# Стенд: db + redis + migrate + ledger (gRPC) + gateway (HTTP).
+# Переменные берутся из .env рядом с этим файлом (см. .env.example).
+
+x-db-url: &db-url postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-cashapp}?sslmode=disable
+
 services:
   db:
     image: postgres:17-alpine
@@ -6,7 +11,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-cashapp}
     ports:
-      - "${DB_HOST_PORT:-5432}:5432"
+      - "${DB_HOST_PORT:-5432}:5432" # для goose с хоста (make migrate-up)
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -14,6 +19,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
 
   redis:
     image: redis:7-alpine
@@ -22,31 +28,66 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+    restart: unless-stopped
 
-  gateway:
-    build:
-      context: ./gateway
-      dockerfile: Dockerfile
-      additional_contexts:
-        ledger: ./ledger
-    ports:
-      - "${GATEWAY_PORT:-8080}:8080"
+  # одноразовый сервис: применяет миграции и завершается
+  migrate:
+    build: ./ledger
+    image: expense-tracker-ledger:local
+    command: ["/app/ledger", "migrate", "up"]
     environment:
-      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-cashapp}?sslmode=disable
+      DATABASE_URL: *db-url
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  ledger:
+    build: ./ledger
+    image: expense-tracker-ledger:local
+    environment:
+      DATABASE_URL: *db-url
       REDIS_ADDR: redis:6379
-      HTTP_PORT: "8080"
-      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-2s}
+      GRPC_PORT: ${GRPC_PORT:-50051}
+      REPORT_SIMULATED_DELAY: ${REPORT_SIMULATED_DELAY:-}
+      BUDGETS_FILE: ${BUDGETS_FILE:-}
+    expose:
+      - "${GRPC_PORT:-50051}" # только внутри сети compose
     depends_on:
       db:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:8080/ping"]
+      test: ["CMD", "/app/ledger", "healthcheck"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    stop_grace_period: 15s
+    restart: unless-stopped
+
+  gateway:
+    build: ./gateway
+    ports:
+      - "${GATEWAY_PORT:-8080}:8080"
+    environment:
+      LEDGER_ADDR: ledger:${GRPC_PORT:-50051}
+      HTTP_PORT: "8080"
+      REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-2s}
+    depends_on:
+      db:
+        condition: service_healthy
+      ledger:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/ready"]
       interval: 10s
       timeout: 3s
       retries: 3
       start_period: 5s
+    stop_grace_period: 15s
     restart: unless-stopped
 
 volumes:

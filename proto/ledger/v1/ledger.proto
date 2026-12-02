@@ -1,0 +1,92 @@
+syntax = "proto3";
+
+package ledger.v1;
+
+import "google/protobuf/empty.proto";
+
+option go_package = "github.com/shtempell12/expense-tracker/ledger/ledger/v1;ledgerv1";
+
+// Даты везде строкой в формате YYYY-MM-DD, суммы — double.
+
+message Transaction {
+  int64 id = 1;
+  double amount = 2;
+  string category = 3;
+  string description = 4;
+  string date = 5;
+}
+
+message Budget {
+  string category = 1;
+  double limit = 2;
+}
+
+message CreateTransactionRequest {
+  double amount = 1;
+  string category = 2;
+  string description = 3;
+  string date = 4; // пусто — сегодня
+}
+
+message CreateBudgetRequest {
+  string category = 1;
+  double limit = 2;
+}
+
+message ListTransactionsResponse {
+  repeated Transaction transactions = 1;
+}
+
+message ListBudgetsResponse {
+  repeated Budget budgets = 1;
+}
+
+message ReportSummaryRequest {
+  string from = 1;
+  string to = 2;
+}
+
+message CategoryReport {
+  string category = 1;
+  double spent = 2;
+  double limit = 3;
+  double percent = 4;
+}
+
+message ReportSummaryResponse {
+  // суммы по категориям: {"еда": 1234.5, "транспорт": 300}
+  map<string, double> totals = 1;
+  string from = 2;
+  string to = 3;
+  double total = 4;
+  repeated CategoryReport categories = 5;
+  bool from_cache = 6; // отчёт взят из Redis
+}
+
+message ImportTransactionsRequest {
+  repeated CreateTransactionRequest transactions = 1;
+  int32 workers = 2; // 0 — по умолчанию
+}
+
+message ImportError {
+  int32 index = 1;
+  string error = 2;
+}
+
+message ImportTransactionsResponse {
+  int32 total = 1;
+  int32 accepted = 2;
+  int32 rejected = 3;
+  repeated ImportError errors = 4;
+}
+
+service LedgerService {
+  rpc AddTransaction(CreateTransactionRequest) returns (Transaction);
+  rpc ListTransactions(google.protobuf.Empty) returns (ListTransactionsResponse);
+  rpc SetBudget(CreateBudgetRequest) returns (Budget);
+  rpc ListBudgets(google.protobuf.Empty) returns (ListBudgetsResponse);
+  rpc GetReportSummary(ReportSummaryRequest) returns (ReportSummaryResponse);
+  // пакетный импорт (POST /api/transactions/bulk). При таймауте возвращает
+  // DeadlineExceeded, в details — ImportTransactionsResponse с тем, что успели.
+  rpc ImportTransactions(ImportTransactionsRequest) returns (ImportTransactionsResponse);
+}

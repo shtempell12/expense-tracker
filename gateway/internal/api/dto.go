@@ -1,10 +1,7 @@
 package api
 
 import (
-	"fmt"
-	"time"
-
-	"github.com/shtempell12/expense-tracker/ledger"
+	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
 const dateLayout = "2006-01-02"
@@ -13,11 +10,11 @@ type CreateTransactionRequest struct {
 	Amount      float64 `json:"amount"`
 	Category    string  `json:"category"`
 	Description string  `json:"description"`
-	Date        string  `json:"date"` // YYYY-MM-DD
+	Date        string  `json:"date"` // YYYY-MM-DD, пусто — сегодня
 }
 
 type TransactionResponse struct {
-	ID          int     `json:"id"`
+	ID          int64   `json:"id"`
 	Amount      float64 `json:"amount"`
 	Category    string  `json:"category"`
 	Description string  `json:"description"`
@@ -38,40 +35,38 @@ type ErrorResponse struct {
 	Error string `json:"error"`
 }
 
-// ToDomain переводит запрос в доменную транзакцию. Пустая дата — сегодня.
-func (r CreateTransactionRequest) ToDomain() (ledger.Transaction, error) {
-	date := time.Now()
-	if r.Date != "" {
-		d, err := time.Parse(dateLayout, r.Date)
-		if err != nil {
-			return ledger.Transaction{}, fmt.Errorf("date must be in format YYYY-MM-DD, got %q", r.Date)
-		}
-		date = d
-	}
-	return ledger.Transaction{
+type ReadyResponse struct {
+	Status string `json:"status"`
+	Error  string `json:"error,omitempty"`
+}
+
+// ToProto — запрос для Ledger. Проверка полей и разбор даты — на стороне
+// Ledger, ошибки приходят как InvalidArgument.
+func (r CreateTransactionRequest) ToProto() *ledgerv1.CreateTransactionRequest {
+	return &ledgerv1.CreateTransactionRequest{
 		Amount:      r.Amount,
 		Category:    r.Category,
 		Description: r.Description,
-		Date:        date,
-	}, nil
-}
-
-func (r CreateBudgetRequest) ToDomain() ledger.Budget {
-	return ledger.Budget{Category: r.Category, Limit: r.Limit}
-}
-
-func NewTransactionResponse(t ledger.Transaction) TransactionResponse {
-	return TransactionResponse{
-		ID:          t.ID,
-		Amount:      t.Amount,
-		Category:    t.Category,
-		Description: t.Description,
-		Date:        t.Date.Format(dateLayout),
+		Date:        r.Date,
 	}
 }
 
-func NewBudgetResponse(b ledger.Budget) BudgetResponse {
-	return BudgetResponse{Category: b.Category, Limit: b.Limit}
+func (r CreateBudgetRequest) ToProto() *ledgerv1.CreateBudgetRequest {
+	return &ledgerv1.CreateBudgetRequest{Category: r.Category, Limit: r.Limit}
+}
+
+func NewTransactionResponse(t *ledgerv1.Transaction) TransactionResponse {
+	return TransactionResponse{
+		ID:          t.GetId(),
+		Amount:      t.GetAmount(),
+		Category:    t.GetCategory(),
+		Description: t.GetDescription(),
+		Date:        t.GetDate(),
+	}
+}
+
+func NewBudgetResponse(b *ledgerv1.Budget) BudgetResponse {
+	return BudgetResponse{Category: b.GetCategory(), Limit: b.GetLimit()}
 }
 
 type CategoryReportResponse struct {
@@ -91,17 +86,21 @@ type ReportResponse struct {
 	Categories []CategoryReportResponse `json:"categories"`
 }
 
-func NewReportResponse(r ledger.ReportSummary) ReportResponse {
+func NewReportResponse(r *ledgerv1.ReportSummaryResponse) ReportResponse {
 	resp := ReportResponse{
-		From:       r.From,
-		To:         r.To,
-		Total:      r.Total,
-		ByCategory: make(map[string]float64, len(r.Categories)),
-		Categories: make([]CategoryReportResponse, 0, len(r.Categories)),
+		From:       r.GetFrom(),
+		To:         r.GetTo(),
+		Total:      r.GetTotal(),
+		ByCategory: make(map[string]float64, len(r.GetTotals())),
+		Categories: make([]CategoryReportResponse, 0, len(r.GetCategories())),
 	}
-	for _, c := range r.Categories {
-		resp.ByCategory[c.Category] = c.Spent
-		resp.Categories = append(resp.Categories, CategoryReportResponse(c))
+	for k, v := range r.GetTotals() {
+		resp.ByCategory[k] = v
+	}
+	for _, c := range r.GetCategories() {
+		resp.Categories = append(resp.Categories, CategoryReportResponse{
+			Category: c.GetCategory(), Spent: c.GetSpent(), Limit: c.GetLimit(), Percent: c.GetPercent(),
+		})
 	}
 	return resp
 }
@@ -123,4 +122,17 @@ type BulkImportResponse struct {
 type BulkTimeoutResponse struct {
 	Error   string             `json:"error"`
 	Partial BulkImportResponse `json:"partial"`
+}
+
+func NewBulkImportResponse(r *ledgerv1.ImportTransactionsResponse) BulkImportResponse {
+	resp := BulkImportResponse{
+		Total:    int(r.GetTotal()),
+		Accepted: int(r.GetAccepted()),
+		Rejected: int(r.GetRejected()),
+		Errors:   make([]BulkErrorResponse, 0, len(r.GetErrors())),
+	}
+	for _, e := range r.GetErrors() {
+		resp.Errors = append(resp.Errors, BulkErrorResponse{Index: int(e.GetIndex()), Error: e.GetError()})
+	}
+	return resp
 }

@@ -1,5 +1,22 @@
 # expense-tracker
 
+Учёт личных трат: Gateway (HTTP) → Ledger (gRPC, бизнес-логика) →
+PostgreSQL + Redis. Всё разворачивается через Docker Compose.
+
+## Быстрый старт
+
+```bash
+cp .env.example .env     # заполнить значения
+make migrate-up          # поднять db в compose и применить миграции Goose
+make compose-up          # поднять db + redis + ledger + gateway
+# проверки:
+curl http://localhost:8080/ping
+curl http://localhost:8080/ready
+curl http://localhost:8080/api/transactions
+```
+
+Подробности — в разделе [ДЗ 12](#дз-12--grpc-makefile-env).
+
 ## ДЗ 1 — hello
 
 Программа выводит имя пользователя из переменной окружения `USER`,
@@ -488,10 +505,10 @@ go test ./gateway/... ./ledger/... -race
   (сборка из `./gateway`, порт `8080:8080`, `depends_on` с
   `condition: service_healthy`, healthcheck `wget -qO- http://localhost:8080/ping`).
 
-Gateway подключает модуль ledger через `replace ../ledger`, поэтому папка
-`ledger` передаётся в сборку вторым контекстом (`additional_contexts` в compose,
-`--build-context` в `docker build`). Внутри сети compose база доступна по имени
-хоста `db`, Redis — по имени `redis`.
+В ДЗ 11 gateway подключал модуль ledger через `replace ../ledger`, и папка
+`ledger` передавалась в сборку вторым контекстом. С ДЗ 12 gateway ходит в
+Ledger по gRPC, и это больше не нужно — команды ниже обновлены. Внутри сети
+compose база доступна по имени хоста `db`, Redis — по имени `redis`.
 
 ### Переменные окружения
 
@@ -510,12 +527,13 @@ Gateway подключает модуль ledger через `replace ../ledger`,
 ### Сборка образов по отдельности
 
 ```bash
-docker build --build-context ledger=./ledger -t expense-gateway ./gateway
+docker build -t expense-gateway ./gateway
 docker build -t expense-ledger ./ledger
 
-# gateway без compose (нужна живая база, здесь — Postgres на хосте)
+# gateway без compose (с ДЗ 12 ему нужен не Postgres, а Ledger;
+# /ping отвечает и без него, /ready покажет 503)
 docker run --rm -p 8080:8080 \
-  -e DATABASE_URL="postgres://postgres:postgres@host.docker.internal:5432/cashapp?sslmode=disable" \
+  -e LEDGER_ADDR=host.docker.internal:50051 \
   expense-gateway
 curl localhost:8080/ping   # {"message":"pong"}
 ```
@@ -570,3 +588,216 @@ curl -i "localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"
 docker compose exec gateway wget -qO- http://localhost:8080/ping
 docker compose exec db psql -U postgres -d cashapp -c "select * from expenses"
 ```
+
+## ДЗ 12 — gRPC, Makefile, env
+
+### Что поменялось
+
+```
+HTTP-клиент ──► gateway :8080 ──gRPC──► ledger :50051 ──► PostgreSQL
+                (DTO, коды)             (сервис ДЗ 8–10)   └► Redis (кеш)
+```
+
+- **Ledger — отдельный процесс с gRPC-сервером** (`ledger/cmd/ledger`,
+  `ledger/internal/grpcserver`). Сервер переводит protobuf в доменные типы и
+  вызывает тот же слой сервиса: валидация и бюджет, worker-pool импорта,
+  конкурентный отчёт. Домен, сервис и репозитории не менялись.
+- **Gateway — gRPC-клиент** (`gateway/internal/ledgerclient`). Все HTTP-эндпоинты
+  вызывают Ledger по gRPC, контекст с таймаутом из middleware доходит до Ledger как
+  gRPC deadline. Gateway больше не зависит от модуля ledger: в `gateway/go.mod`
+  нет `replace`, импортируется только свой сгенерированный пакет `gateway/ledger/v1`.
+  Наружу HTTP-контракты те же.
+- **`GET /ready`** — готовность: 200, если Ledger отвечает на gRPC health check,
+  иначе 503. `/ping` только показывает, что процесс жив.
+- **Корректное завершение.** По SIGTERM/SIGINT gateway сразу отвечает 503 на
+  `/ready`, перестаёт принимать соединения и доделывает текущие запросы
+  (`http.Server.Shutdown`, до 10 с), потом закрывает gRPC-соединение. Ledger
+  переводит health в NOT_SERVING и делает `GracefulStop` (активные вызовы
+  доделываются, по истечении 10 с — `Stop`), потом закрывает БД и Redis.
+- **Миграции** вшиты в бинарь ledger (`ledger migrate up|down|status`). В compose
+  это одноразовый сервис `migrate`, ledger стартует только после его успешного
+  завершения. `make migrate-up` делает то же с хоста через goose.
+- **Makefile** и **`.env`** — вся конфигурация через переменные окружения.
+
+### gRPC-контракт
+
+`proto/ledger/v1/ledger.proto`, сервис `LedgerService`:
+
+| Метод | Запрос → ответ | HTTP |
+|---|---|---|
+| `AddTransaction` | `CreateTransactionRequest` → `Transaction` | `POST /api/transactions` |
+| `ListTransactions` | `google.protobuf.Empty` → `ListTransactionsResponse` | `GET /api/transactions` |
+| `SetBudget` | `CreateBudgetRequest` → `Budget` | `POST /api/budgets` |
+| `ListBudgets` | `google.protobuf.Empty` → `ListBudgetsResponse` | `GET /api/budgets` |
+| `GetReportSummary` | `ReportSummaryRequest{from,to}` → `ReportSummaryResponse{totals map<string,double>, ...}` | `GET /api/reports/summary` |
+| `ImportTransactions` | `ImportTransactionsRequest` → `ImportTransactionsResponse` | `POST /api/transactions/bulk` |
+
+Даты передаются строкой `YYYY-MM-DD`, суммы — `double`. В `ReportSummaryResponse`
+есть `from_cache`, по нему gateway ставит `X-Cache: HIT/MISS`. При таймауте
+импорта Ledger возвращает `DeadlineExceeded`, а то, что успел импортировать,
+кладёт в details статуса. Gateway отдаёт это как 504 с `partial`.
+
+### Генерация кода
+
+```bash
+go install google.golang.org/protobuf/cmd/protoc-gen-go@latest
+go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@latest
+# protoc: brew install protobuf  /  apt install protobuf-compiler
+
+make proto
+```
+
+`make proto` запускает `protoc` два раза — в пакет ledger и в пакет gateway:
+
+```bash
+protoc -I ./proto \
+  --go_out=./ledger --go_opt=paths=source_relative \
+  --go-grpc_out=./ledger --go-grpc_opt=paths=source_relative \
+  proto/ledger/v1/ledger.proto
+
+protoc -I ./proto \
+  --go_out=./gateway --go_opt=paths=source_relative \
+  --go-grpc_out=./gateway --go-grpc_opt=paths=source_relative \
+  proto/ledger/v1/ledger.proto
+```
+
+Код появляется в `ledger/ledger/v1` и `gateway/ledger/v1`, он закоммичен.
+
+### Ошибки: домен → gRPC → HTTP
+
+| Ошибка в Ledger | gRPC-код | HTTP |
+|---|---|---|
+| неверные данные (сумма, категория, дата, лимит, период, workers) | `InvalidArgument` | 400 |
+| превышен бюджет | `FailedPrecondition` (`Aborted` тоже → 409) | 409 |
+| истёк таймаут запроса | `DeadlineExceeded` (и `Canceled`) | 504 |
+| всё остальное (БД, Ledger недоступен, ...) | `Internal`, `Unavailable`, ... | 500 |
+
+Текст внутренних ошибок наружу не уходит: клиент видит `{"error":"internal error"}`,
+подробности пишутся в лог.
+
+### Переменные окружения
+
+Всё задаётся в `.env` (шаблон — `.env.example`). Его читают `docker compose`
+и `make`.
+
+| Переменная | Кто читает | По умолчанию | Зачем |
+|---|---|---|---|
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` | compose (db, ledger, migrate) | `postgres`, `postgres`, `cashapp` | база в compose; из них же собирается DSN ledger `...@db:5432/...` |
+| `DB_HOST_PORT` | compose | `5432` | порт базы на хосте |
+| `DATABASE_URL` | make migrate-*, ledger локально | `postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable` | DSN с хоста, порт = `DB_HOST_PORT` |
+| `REDIS_ADDR`, `REDIS_DB`, `REDIS_PASSWORD` | ledger | `localhost:6379`, `0`, — | Redis (в compose — `redis:6379`) |
+| `GRPC_PORT` | ledger, compose | `50051` | порт gRPC-сервера (слушает `0.0.0.0`) |
+| `LEDGER_ADDR` | gateway | `localhost:50051` | адрес Ledger (в compose — `ledger:50051`) |
+| `HTTP_PORT` | gateway | `8080` | порт HTTP внутри процесса/контейнера |
+| `GATEWAY_PORT` | compose | `8080` | порт gateway на хосте |
+| `REQUEST_TIMEOUT` | gateway | `2s` | таймаут на каждый `/api/...` запрос, он же gRPC deadline |
+| `BUDGETS_FILE` | ledger | — | загрузить бюджеты из JSON при старте (в образе `/app/budgets.json`) |
+| `REPORT_SIMULATED_DELAY` | ledger | — | задержка расчёта категории, только для демо 504 |
+
+Внутри compose `DATABASE_URL`, `REDIS_ADDR` и `LEDGER_ADDR` собираются из имён
+сервисов, поэтому значения `localhost` из `.env` контейнерам не мешают.
+
+### Makefile
+
+| Цель | Что делает |
+|---|---|
+| `make build` | собрать `bin/ledger` и `bin/gateway` |
+| `make test` | `go test ./...` в обоих модулях |
+| `make proto` | сгенерировать gRPC-код в ledger и gateway |
+| `make migrate-up` | поднять `db` в compose, дождаться healthy и применить миграции goose по `DATABASE_URL` |
+| `make migrate-down` | откатить последнюю миграцию |
+| `make compose-up` | `docker compose up -d --build --wait` — весь стенд, ждёт healthy |
+| `make compose-down` | остановить и удалить контейнеры (том с данными остаётся) |
+| `make logs` | поток логов gateway, ledger и db |
+| `make run-ledger`, `make run-gateway` | запуск без docker (`go run`) |
+
+### Запуск по шагам
+
+```bash
+cp .env.example .env
+make migrate-up                 # db + миграции
+docker compose up -d ledger     # лог: ledger: gRPC server listening on 0.0.0.0:50051
+docker compose up -d gateway    # лог: gateway: connected to ledger at ledger:50051
+docker compose ps               # db, redis, ledger, gateway — (healthy), migrate — Exited (0)
+make logs
+```
+
+Или одной командой: `make compose-up`. Миграции применит сервис `migrate`.
+
+Без docker (Postgres и Redis уже запущены, `.env` смотрит на них):
+
+```bash
+make run-ledger      # в одном терминале
+make run-gateway     # в другом
+```
+
+### Проверка
+
+```bash
+curl localhost:8080/ping       # {"message":"pong"}
+curl localhost:8080/ready      # {"status":"ready"}
+
+curl -X POST localhost:8080/api/budgets -d '{"category":"еда","limit":1000}'     # 201
+curl localhost:8080/api/budgets
+
+curl -X POST localhost:8080/api/transactions \
+  -d '{"amount":450,"category":"еда","description":"обед","date":"2026-12-01"}'   # 201
+curl localhost:8080/api/transactions
+
+curl -X POST "localhost:8080/api/transactions/bulk?workers=4" \
+  -d '[{"amount":100,"category":"транспорт","date":"2026-12-01"},{"amount":0,"category":"кафе"}]'
+
+curl -i "localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"     # X-Cache: MISS, потом HIT
+
+# что запросы реально идут через gRPC — видно в логе ledger:
+docker compose logs ledger | grep "grpc /"
+# grpc /ledger.v1.LedgerService/AddTransaction OK 2.1ms
+```
+
+Коды ошибок:
+
+```bash
+# 400 — InvalidArgument
+curl -i -X POST localhost:8080/api/transactions -d '{"amount":-1,"category":"еда"}'
+# 409 — FailedPrecondition (лимит 1000, уже потрачено 450)
+curl -i -X POST localhost:8080/api/transactions -d '{"amount":700,"category":"еда"}'
+# 504 — DeadlineExceeded: отчёт считается дольше REQUEST_TIMEOUT
+REPORT_SIMULATED_DELAY=3s docker compose up -d --wait ledger
+curl -i "localhost:8080/api/reports/summary?from=2026-11-01&to=2026-11-30"
+docker compose up -d --wait ledger
+# 500 и /ready → 503: Ledger остановлен
+docker compose stop ledger
+curl -i localhost:8080/api/budgets
+curl -i localhost:8080/ready
+docker compose start ledger
+```
+
+Проверено на стенде: все эндпоинты отвечают, данные пишутся в базу. Bulk на
+10000 элементов с `REQUEST_TIMEOUT=300ms` вернул 504 с `partial.accepted = 2101`,
+и в базе ровно 2101 строка.
+
+Сервис можно смотреть через grpcurl, на сервере включено reflection. Для этого
+порт надо пробросить, в compose он закрыт:
+
+```bash
+grpcurl -plaintext localhost:50051 list
+grpcurl -plaintext -d '{"from":"2026-12-01","to":"2026-12-31"}' localhost:50051 ledger.v1.LedgerService/GetReportSummary
+```
+
+### Тесты
+
+```bash
+make test
+# или с детектором гонок
+cd ledger && go test -race ./... && cd ../gateway && go test -race ./...
+```
+
+- `ledger/internal/grpcserver` — настоящий gRPC через `bufconn` поверх
+  in-memory сервиса. Проверяются все методы, перевод ошибок в коды, частичный
+  результат импорта в details при таймауте. Покрытие 95.8%.
+- `gateway/internal/api` — gateway с настоящим gRPC-клиентом против фейкового
+  Ledger на `bufconn`. Проверяются HTTP-контракты, маппинг каждого gRPC-кода в
+  HTTP-статус на каждом эндпоинте, дедлайн доходит до Ledger, `/ready`, 504 с
+  `partial`. Покрытие 98.4%.
+
+Развёртывание на виртуальной машине — [gateway/README_DEPLOY.md](gateway/README_DEPLOY.md).

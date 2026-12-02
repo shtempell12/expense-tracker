@@ -1,14 +1,11 @@
 package api
 
 import (
-	"context"
 	"fmt"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/shtempell12/expense-tracker/ledger"
 )
 
 func TestBulkCreateTransactions(t *testing.T) {
@@ -16,7 +13,7 @@ func TestBulkCreateTransactions(t *testing.T) {
 
 	t.Run("mixed", func(t *testing.T) {
 		t.Parallel()
-		router, svc := newTestRouter()
+		router, svc := newTestRouter(t)
 		doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":1000}`)
 
 		body := `[
@@ -41,15 +38,19 @@ func TestBulkCreateTransactions(t *testing.T) {
 				t.Errorf("errors[%d] = %+v, want index %d, error %q", i, resp.Errors[i], wantIdx[i], wantErr[i])
 			}
 		}
-		if n := len(mustTransactions(t, svc)); n != 2 {
+		if n := svc.txCount(); n != 2 {
 			t.Errorf("saved %d transactions, want 2", n)
+		}
+		// в gRPC-запрос ушли все 5 элементов и число воркеров
+		if req := svc.lastImport; len(req.GetTransactions()) != 5 || req.GetWorkers() != 3 ||
+			req.GetTransactions()[0].GetDescription() != "ланч" {
+			t.Errorf("grpc request = %v", req)
 		}
 	})
 
 	t.Run("all accepted, default workers", func(t *testing.T) {
 		t.Parallel()
-		router, svc := newTestRouter()
-
+		router, svc := newTestRouter(t)
 		items := make([]string, 100)
 		for i := range items {
 			items[i] = fmt.Sprintf(`{"amount":%d,"category":"cat-%d","date":"2025-09-10"}`, i+1, i%7)
@@ -64,8 +65,8 @@ func TestBulkCreateTransactions(t *testing.T) {
 		if strings.Contains(rec.Body.String(), `"errors":null`) {
 			t.Error("errors must be [], not null")
 		}
-		if n := len(mustTransactions(t, svc)); n != 100 {
-			t.Errorf("saved %d, want 100", n)
+		if svc.lastImport.GetWorkers() != 0 {
+			t.Errorf("workers = %d, want 0 (ledger default)", svc.lastImport.GetWorkers())
 		}
 	})
 
@@ -80,42 +81,53 @@ func TestBulkCreateTransactions(t *testing.T) {
 	for _, tt := range bad {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			router, _ := newTestRouter()
+			router, svc := newTestRouter(t)
 			rec := doRequest(t, router, http.MethodPost, "/api/transactions/bulk"+tt.query, tt.body)
 			checkResponse(t, rec, http.StatusBadRequest)
 			checkErrorBody(t, rec, tt.wantErr)
+			if svc.lastImport != nil {
+				t.Error("bad request must not reach ledger")
+			}
 		})
 	}
 
 	t.Run("method not allowed", func(t *testing.T) {
 		t.Parallel()
-		router, _ := newTestRouter()
+		router, _ := newTestRouter(t)
 		rec := doRequest(t, router, http.MethodGet, "/api/transactions/bulk", "")
 		checkResponse(t, rec, http.StatusMethodNotAllowed)
 	})
 }
 
-// slowImportService — импорт «зависает», пока не истечёт ctx, и
-// возвращает частичный результат.
-type slowImportService struct {
-	ledger.Service
-}
-
-func (slowImportService) ImportTransactions(ctx context.Context, txs []ledger.Transaction, workers int) (ledger.ImportSummary, error) {
-	<-ctx.Done()
-	return ledger.ImportSummary{Total: len(txs), Accepted: 1, Errors: []ledger.ImportError{}}, ctx.Err()
-}
-
 func TestBulkTimeout(t *testing.T) {
 	t.Parallel()
-	router := NewRouter(slowImportService{ledger.NewInMemory()}, 50*time.Millisecond)
-
 	body := `[{"amount":1,"category":"еда","date":"2025-09-10"},{"amount":2,"category":"еда","date":"2025-09-10"}]`
-	rec := doRequest(t, router, http.MethodPost, "/api/transactions/bulk", body)
-	checkResponse(t, rec, http.StatusGatewayTimeout)
 
-	resp := decode[BulkTimeoutResponse](t, rec)
-	if resp.Error != "request timeout" || resp.Partial.Total != 2 || resp.Partial.Accepted != 1 {
-		t.Errorf("response = %+v", resp)
-	}
+	t.Run("partial from ledger", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeLedger()
+		f.hangImport = true
+		router := NewRouter(startFake(t, f), nil, 300*time.Millisecond)
+
+		rec := doRequest(t, router, http.MethodPost, "/api/transactions/bulk", body)
+		checkResponse(t, rec, http.StatusGatewayTimeout)
+		resp := decode[BulkTimeoutResponse](t, rec)
+		if resp.Error != "request timeout" || resp.Partial.Total != 2 || resp.Partial.Accepted != 1 {
+			t.Errorf("response = %+v", resp)
+		}
+	})
+
+	t.Run("no details", func(t *testing.T) {
+		t.Parallel()
+		f := newFakeLedger()
+		f.delay = 5 * time.Second
+		router := NewRouter(startFake(t, f), nil, 50*time.Millisecond)
+
+		rec := doRequest(t, router, http.MethodPost, "/api/transactions/bulk", body)
+		checkResponse(t, rec, http.StatusGatewayTimeout)
+		resp := decode[BulkTimeoutResponse](t, rec)
+		if resp.Partial.Total != 2 || resp.Partial.Accepted != 0 {
+			t.Errorf("response = %+v", resp)
+		}
+	})
 }

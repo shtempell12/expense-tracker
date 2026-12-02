@@ -4,16 +4,17 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shtempell12/expense-tracker/ledger"
+	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
-// NewRouter собирает маршруты. timeout — таймаут на каждый API-запрос
-// (0 — DefaultRequestTimeout).
-func NewRouter(svc ledger.Service, timeout time.Duration) http.Handler {
+// NewRouter собирает маршруты. client — gRPC-клиент Ledger, ready — проверка
+// готовности для /ready (nil — всегда готов), timeout — таймаут на каждый
+// API-запрос (0 — DefaultRequestTimeout).
+func NewRouter(client ledgerv1.LedgerServiceClient, ready ReadyFunc, timeout time.Duration) http.Handler {
 	if timeout <= 0 {
 		timeout = DefaultRequestTimeout
 	}
-	h := NewHandlers(svc)
+	h := NewHandlers(client, ready)
 
 	api := http.NewServeMux()
 	api.HandleFunc("POST /transactions", h.CreateTransaction)
@@ -29,6 +30,7 @@ func NewRouter(svc ledger.Service, timeout time.Duration) http.Handler {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ping", h.Ping)
+	mux.HandleFunc("GET /ready", h.Ready)
 	mux.Handle("/api/", http.StripPrefix("/api", Timeout(timeout)(api)))
 	mux.HandleFunc("/", notFound)
 

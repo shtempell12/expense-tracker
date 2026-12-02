@@ -9,21 +9,46 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/shtempell12/expense-tracker/ledger"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/emptypb"
+
+	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
-// Handlers — HTTP-обработчики. Вся логика — в сервисе Ledger,
-// который передаётся через конструктор.
+// ReadyFunc проверяет, готов ли Gateway обслуживать запросы
+// (Ledger доступен, сервис не останавливается).
+type ReadyFunc func(ctx context.Context) error
+
+const readyTimeout = time.Second
+
+// Handlers — HTTP-обработчики. Бизнес-логики здесь нет: каждый запрос
+// превращается в gRPC-вызов Ledger.
 type Handlers struct {
-	svc ledger.Service
+	ledger ledgerv1.LedgerServiceClient
+	ready  ReadyFunc
 }
 
-func NewHandlers(svc ledger.Service) *Handlers {
-	return &Handlers{svc: svc}
+func NewHandlers(client ledgerv1.LedgerServiceClient, ready ReadyFunc) *Handlers {
+	return &Handlers{ledger: client, ready: ready}
 }
 
 func (h *Handlers) Ping(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "pong"})
+}
+
+// Ready — GET /ready: 200, если Ledger отвечает на health check,
+// иначе 503. /ping только показывает, что процесс жив.
+func (h *Handlers) Ready(w http.ResponseWriter, r *http.Request) {
+	if h.ready != nil {
+		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+		defer cancel()
+		if err := h.ready(ctx); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, ReadyResponse{Status: "not ready", Error: err.Error()})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, ReadyResponse{Status: "ready"})
 }
 
 func (h *Handlers) CreateTransaction(w http.ResponseWriter, r *http.Request) {
@@ -32,34 +57,22 @@ func (h *Handlers) CreateTransaction(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	tx, err := req.ToDomain()
+	created, err := h.ledger.AddTransaction(r.Context(), req.ToProto())
 	if err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
+		writeGRPCError(w, r, "add transaction", err)
 		return
 	}
-	if err := tx.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-
-	created, err := h.svc.AddTransaction(r.Context(), tx)
-	if err != nil {
-		writeServiceError(w, r, "add transaction", err)
-		return
-	}
-
 	writeJSON(w, http.StatusCreated, NewTransactionResponse(created))
 }
 
 func (h *Handlers) ListTransactions(w http.ResponseWriter, r *http.Request) {
-	txs, err := h.svc.ListTransactions(r.Context())
+	list, err := h.ledger.ListTransactions(r.Context(), &emptypb.Empty{})
 	if err != nil {
-		writeServiceError(w, r, "list transactions", err)
+		writeGRPCError(w, r, "list transactions", err)
 		return
 	}
-	resp := make([]TransactionResponse, 0, len(txs))
-	for _, t := range txs {
+	resp := make([]TransactionResponse, 0, len(list.GetTransactions()))
+	for _, t := range list.GetTransactions() {
 		resp = append(resp, NewTransactionResponse(t))
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -71,29 +84,22 @@ func (h *Handlers) CreateBudget(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-
-	b := req.ToDomain()
-	if err := b.Validate(); err != nil {
-		writeError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	saved, err := h.svc.SetBudget(r.Context(), b)
+	saved, err := h.ledger.SetBudget(r.Context(), req.ToProto())
 	if err != nil {
-		writeServiceError(w, r, "set budget", err)
+		writeGRPCError(w, r, "set budget", err)
 		return
 	}
-
 	writeJSON(w, http.StatusCreated, NewBudgetResponse(saved))
 }
 
 func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
-	budgets, err := h.svc.ListBudgets(r.Context())
+	list, err := h.ledger.ListBudgets(r.Context(), &emptypb.Empty{})
 	if err != nil {
-		writeServiceError(w, r, "list budgets", err)
+		writeGRPCError(w, r, "list budgets", err)
 		return
 	}
-	resp := make([]BudgetResponse, 0, len(budgets))
-	for _, b := range budgets {
+	resp := make([]BudgetResponse, 0, len(list.GetBudgets()))
+	for _, b := range list.GetBudgets() {
 		resp = append(resp, NewBudgetResponse(b))
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -107,13 +113,13 @@ func (h *Handlers) ReportSummary(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rep, err := h.svc.GetReportSummary(r.Context(), from, to)
+	rep, err := h.ledger.GetReportSummary(r.Context(), &ledgerv1.ReportSummaryRequest{From: from, To: to})
 	if err != nil {
-		writeServiceError(w, r, "report summary", err)
+		writeGRPCError(w, r, "report summary", err)
 		return
 	}
 
-	if rep.FromCache {
+	if rep.GetFromCache() {
 		w.Header().Set("X-Cache", "HIT")
 	} else {
 		w.Header().Set("X-Cache", "MISS")
@@ -122,6 +128,7 @@ func (h *Handlers) ReportSummary(w http.ResponseWriter, r *http.Request) {
 }
 
 // parsePeriod проверяет даты from и to (YYYY-MM-DD) и что from <= to.
+// Ledger проверяет то же самое, но так плохой запрос не уходит дальше.
 func parsePeriod(from, to string) (string, string, error) {
 	if from == "" || to == "" {
 		return "", "", errors.New("query parameters from and to are required (YYYY-MM-DD)")
@@ -140,20 +147,34 @@ func parsePeriod(from, to string) (string, string, error) {
 	return from, to, nil
 }
 
-// writeServiceError переводит ошибку сервиса в HTTP-ответ:
-// таймаут или отмена → 504, превышение бюджета → 409,
-// неверный период → 400, остальное → 500.
-func writeServiceError(w http.ResponseWriter, r *http.Request, op string, err error) {
-	switch {
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		writeTimeout(w, r, err)
-	case errors.Is(err, ledger.ErrBudgetExceeded):
-		writeError(w, http.StatusConflict, ledger.ErrBudgetExceeded.Error())
-	case errors.Is(err, ledger.ErrInvalidPeriod):
-		writeError(w, http.StatusBadRequest, err.Error())
+// httpStatus — HTTP-статус для кода gRPC.
+func httpStatus(code codes.Code) int {
+	switch code {
+	case codes.InvalidArgument:
+		return http.StatusBadRequest
+	case codes.FailedPrecondition, codes.Aborted:
+		return http.StatusConflict
+	case codes.DeadlineExceeded, codes.Canceled:
+		return http.StatusGatewayTimeout
 	default:
-		log.Printf("%s: %v", op, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
+		return http.StatusInternalServerError
+	}
+}
+
+// writeGRPCError переводит ошибку gRPC-вызова в HTTP-ответ:
+// InvalidArgument → 400, FailedPrecondition/Aborted → 409,
+// DeadlineExceeded (и отмена) → 504, остальное → 500.
+func writeGRPCError(w http.ResponseWriter, r *http.Request, op string, err error) {
+	st := status.Convert(err)
+	code := httpStatus(st.Code())
+	switch code {
+	case http.StatusGatewayTimeout:
+		writeTimeout(w, r, err)
+	case http.StatusInternalServerError:
+		log.Printf("%s: ledger error: %v", op, err)
+		writeError(w, code, "internal error")
+	default:
+		writeError(w, code, st.Message())
 	}
 }
 

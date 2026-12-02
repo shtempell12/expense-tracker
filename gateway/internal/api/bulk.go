@@ -1,20 +1,21 @@
 package api
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
-	"sort"
 	"strconv"
 
-	"github.com/shtempell12/expense-tracker/ledger"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
 const (
-	maxBulkItems = 10000
-	maxBulkBody  = 5 << 20 // 5 МБ
+	maxBulkItems   = 10000
+	maxBulkBody    = 5 << 20 // 5 МБ
+	maxBulkWorkers = 32      // как MaxImportWorkers в Ledger
 )
 
 // BulkCreateTransactions — POST /api/transactions/bulk?workers=N.
@@ -42,62 +43,44 @@ func (h *Handlers) BulkCreateTransactions(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	// элементы с неверной датой отклоняем сразу, остальные отдаём в Ledger;
-	// indexes[i] — индекс txs[i] во входном массиве
-	txs := make([]ledger.Transaction, 0, len(reqs))
-	indexes := make([]int, 0, len(reqs))
-	var parseErrs []BulkErrorResponse
-	for i, req := range reqs {
-		tx, err := req.ToDomain()
-		if err != nil {
-			parseErrs = append(parseErrs, BulkErrorResponse{Index: i, Error: err.Error()})
-			continue
+	in := &ledgerv1.ImportTransactionsRequest{
+		Workers:      int32(workers),
+		Transactions: make([]*ledgerv1.CreateTransactionRequest, 0, len(reqs)),
+	}
+	for _, req := range reqs {
+		in.Transactions = append(in.Transactions, req.ToProto())
+	}
+
+	out, err := h.ledger.ImportTransactions(r.Context(), in)
+	if err != nil {
+		st := status.Convert(err)
+		if st.Code() == codes.DeadlineExceeded || st.Code() == codes.Canceled {
+			// Ledger кладёт то, что успел импортировать, в details статуса
+			partial := BulkImportResponse{Total: len(reqs), Errors: []BulkErrorResponse{}}
+			for _, d := range st.Details() {
+				if p, ok := d.(*ledgerv1.ImportTransactionsResponse); ok {
+					partial = NewBulkImportResponse(p)
+				}
+			}
+			log.Printf("%s %s: import aborted: %v (accepted %d of %d)", r.Method, r.URL.Path, err, partial.Accepted, partial.Total)
+			writeJSON(w, http.StatusGatewayTimeout, BulkTimeoutResponse{Error: "request timeout", Partial: partial})
+			return
 		}
-		txs = append(txs, tx)
-		indexes = append(indexes, i)
-	}
-
-	sum, err := h.svc.ImportTransactions(r.Context(), txs, workers)
-	resp := mergeBulkResult(len(reqs), sum, indexes, parseErrs)
-
-	switch {
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
-		log.Printf("%s %s: import aborted: %v (accepted %d of %d)", r.Method, r.URL.Path, err, resp.Accepted, resp.Total)
-		writeJSON(w, http.StatusGatewayTimeout, BulkTimeoutResponse{Error: "request timeout", Partial: resp})
-		return
-	case err != nil:
-		writeServiceError(w, r, "bulk import", err)
+		writeGRPCError(w, r, "bulk import", err)
 		return
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, http.StatusOK, NewBulkImportResponse(out))
 }
 
+// parseWorkers: пусто — 0 (Ledger возьмёт значение по умолчанию).
 func parseWorkers(v string) (int, error) {
 	if v == "" {
-		return ledger.DefaultImportWorkers, nil
+		return 0, nil
 	}
 	n, err := strconv.Atoi(v)
-	if err != nil || n < 1 || n > ledger.MaxImportWorkers {
-		return 0, fmt.Errorf("workers must be a number from 1 to %d, got %q", ledger.MaxImportWorkers, v)
+	if err != nil || n < 1 || n > maxBulkWorkers {
+		return 0, fmt.Errorf("workers must be a number from 1 to %d, got %q", maxBulkWorkers, v)
 	}
 	return n, nil
-}
-
-// mergeBulkResult переводит индексы ошибок Ledger обратно в индексы
-// входного массива и добавляет ошибки разбора дат.
-func mergeBulkResult(total int, sum ledger.ImportSummary, indexes []int, parseErrs []BulkErrorResponse) BulkImportResponse {
-	errs := make([]BulkErrorResponse, 0, len(parseErrs)+len(sum.Errors))
-	errs = append(errs, parseErrs...)
-	for _, e := range sum.Errors {
-		errs = append(errs, BulkErrorResponse{Index: indexes[e.Index], Error: e.Error})
-	}
-	sort.Slice(errs, func(i, j int) bool { return errs[i].Index < errs[j].Index })
-
-	return BulkImportResponse{
-		Total:    total,
-		Accepted: sum.Accepted,
-		Rejected: sum.Rejected + len(parseErrs),
-		Errors:   errs,
-	}
 }

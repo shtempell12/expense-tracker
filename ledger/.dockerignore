@@ -1,5 +1,4 @@
 cmd/ledger/ledger
-ledger
 *.out
 *.html
 .env
