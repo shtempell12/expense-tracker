@@ -473,3 +473,100 @@ go test ./gateway/... ./ledger/... -race
 `workers=8` импортировались за ~0.5 с, бюджет категории заполнился ровно до
 лимита, детектор гонок ничего не нашёл. С маленьким таймаутом приходит 504, и
 число `accepted` в `partial` совпадает с количеством строк в базе.
+
+## ДЗ 11 — Docker и Docker Compose
+
+### Что добавлено
+
+- `gateway/Dockerfile` — двухэтапная сборка: `golang:1.26-alpine` (builder,
+  `CGO_ENABLED=0 go build -ldflags "-s -w"`) → `alpine` (runner). Образ ~39 МБ.
+- `ledger/Dockerfile` — так же, собирает `cmd/ledger`. В compose пока не
+  запускается: ledger подключён к gateway как библиотека (отдельный контейнер —
+  в ДЗ 12).
+- `docker-compose.yml` — сервисы `db` (postgres, том `pgdata`, healthcheck
+  `pg_isready`), `redis` (кэш отчётов, healthcheck `redis-cli ping`) и `gateway`
+  (сборка из `./gateway`, порт `8080:8080`, `depends_on` с
+  `condition: service_healthy`, healthcheck `wget -qO- http://localhost:8080/ping`).
+
+Gateway подключает модуль ledger через `replace ../ledger`, поэтому папка
+`ledger` передаётся в сборку вторым контекстом (`additional_contexts` в compose,
+`--build-context` в `docker build`). Внутри сети compose база доступна по имени
+хоста `db`, Redis — по имени `redis`.
+
+### Переменные окружения
+
+| Переменная | Где | По умолчанию | Зачем |
+|---|---|---|---|
+| `POSTGRES_USER` / `POSTGRES_PASSWORD` / `POSTGRES_DB` | db, gateway | `postgres` / `postgres` / `cashapp` | пользователь, пароль и база |
+| `DB_HOST_PORT` | db | `5432` | порт базы на хосте (для миграций) |
+| `GATEWAY_PORT` | gateway | `8080` | порт gateway на хосте |
+| `DATABASE_URL` | gateway | `postgres://postgres:postgres@db:5432/cashapp?sslmode=disable` | собирается в compose из переменных выше |
+| `REDIS_ADDR` | gateway | `redis:6379` | адрес Redis |
+| `REQUEST_TIMEOUT` | gateway | `2s` | таймаут запроса к `/api/...` |
+
+Переменные можно положить в `.env` рядом с `docker-compose.yml`, compose
+подхватит их сам.
+
+### Сборка образов по отдельности
+
+```bash
+docker build --build-context ledger=./ledger -t expense-gateway ./gateway
+docker build -t expense-ledger ./ledger
+
+# gateway без compose (нужна живая база, здесь — Postgres на хосте)
+docker run --rm -p 8080:8080 \
+  -e DATABASE_URL="postgres://postgres:postgres@host.docker.internal:5432/cashapp?sslmode=disable" \
+  expense-gateway
+curl localhost:8080/ping   # {"message":"pong"}
+```
+
+### Запуск стенда
+
+```bash
+# 1. база; ждём, пока статус станет healthy
+docker compose up -d db
+docker compose ps
+
+# 2. миграции Goose с хоста через проброшенный порт
+goose -dir ledger/migrations postgres \
+  "postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable" up
+
+# 3. gateway (redis поднимется сам по depends_on)
+docker compose up -d --build gateway
+docker compose ps        # db, redis, gateway — (healthy)
+docker compose logs -f gateway
+```
+
+Если порт 5432 на машине занят, базу можно пробросить на другой:
+`DB_HOST_PORT=5434 docker compose up -d db`, и в строке для goose указать
+`localhost:5434`.
+
+### Остановка
+
+```bash
+docker compose stop        # остановить, данные остаются
+docker compose down        # удалить контейнеры, том pgdata остаётся
+docker compose down -v     # удалить вместе с данными
+```
+
+### Быстрая проверка
+
+```bash
+curl localhost:8080/ping
+
+curl -X POST localhost:8080/api/budgets -d '{"category":"еда","limit":5000}'
+curl localhost:8080/api/budgets
+
+curl -X POST localhost:8080/api/transactions \
+  -d '{"amount":450,"category":"еда","description":"обед","date":"2026-12-01"}'
+curl localhost:8080/api/transactions
+
+curl -X POST localhost:8080/api/transactions/bulk \
+  -d '[{"amount":100,"category":"транспорт","date":"2026-12-01"},{"amount":-5,"category":"еда","date":"2026-12-01"}]'
+
+curl -i "localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"
+
+# изнутри контейнера
+docker compose exec gateway wget -qO- http://localhost:8080/ping
+docker compose exec db psql -U postgres -d cashapp -c "select * from expenses"
+```
