@@ -801,3 +801,52 @@ cd ledger && go test -race ./... && cd ../gateway && go test -race ./...
   `partial`. Покрытие 98.4%.
 
 Развёртывание на виртуальной машине — [gateway/README_DEPLOY.md](gateway/README_DEPLOY.md).
+
+## Итоговый проект: CSV-импорт и экспорт
+
+Разбор и формирование CSV — в слое сервиса Ledger (`ledger/internal/service/csv.go`).
+Gateway только принимает файл и отдаёт результат. gRPC-методы:
+`ExportTransactionsCSV` и `ImportTransactionsCSV`.
+
+### Экспорт — `GET /api/transactions/export.csv?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+`from` и `to` необязательные. Ответ — файл `text/csv`, транзакции по
+возрастанию даты, в заголовке `X-Rows` — число строк.
+
+```bash
+curl -OJ "localhost:8080/api/transactions/export.csv?from=2026-12-01&to=2026-12-31"
+# id,date,category,amount,description
+# 2,2026-12-01,транспорт,62.00,метро
+```
+
+### Импорт — `POST /api/transactions/import.csv?workers=N`
+
+Файл можно прислать формой (`-F file=@...`) или телом (`Content-Type: text/csv`),
+максимум 8 МБ и 10000 строк. Строки импортируются через тот же worker-pool, что и
+`/bulk`: с проверкой бюджета, без гонок, с отменой по таймауту (504 и `partial`).
+
+Формат:
+
+- первая строка — заголовок, нужны колонки `date`, `category`, `amount`,
+  `description` необязательна. Порядок любой, можно по-русски: `Дата;Категория;Сумма;Описание`;
+- разделитель `,`, `;` или табуляция (определяется по заголовку);
+- дата `YYYY-MM-DD` или `DD.MM.YYYY`, сумма `1250.40`, `1 250,40`;
+- файл экспорта можно загрузить обратно, колонка `id` игнорируется.
+
+Плохие строки не останавливают импорт. Каждая попадает в `errors` с номером
+строки файла (заголовок — строка 1). Ошибка всего файла (нет нужных колонок,
+нет данных) → 400.
+
+```bash
+curl -F "file=@examples/bank.csv" "localhost:8080/api/transactions/import.csv?workers=4"
+```
+
+```json
+{"total":6,"accepted":2,"rejected":4,"errors":[
+  {"line":2,"error":"budget exceeded: category \"еда\", limit 1000.00, spent 0.00, new 1250.40"},
+  {"line":5,"error":"amount must be a number, got \"abc\""},
+  {"line":6,"error":"date must be YYYY-MM-DD or DD.MM.YYYY, got \"31.13.2026\""},
+  {"line":7,"error":"transaction: amount must be positive, got -300.00"}]}
+```
+
+`examples/bank.csv` — пример выгрузки банка с ошибками в нескольких строках.

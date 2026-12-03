@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -34,6 +36,7 @@ type fakeLedger struct {
 	fromCache  bool          // что вернуть в from_cache отчёта
 	hangImport bool          // импорт ждёт дедлайна и отдаёт частичный результат
 	lastImport *ledgerv1.ImportTransactionsRequest
+	lastCSV    *ledgerv1.ImportTransactionsCSVRequest
 }
 
 func newFakeLedger() *fakeLedger {
@@ -227,4 +230,57 @@ func startWith(t *testing.T, register func(*grpc.Server)) ledgerv1.LedgerService
 		srv.Stop()
 	})
 	return ledgerv1.NewLedgerServiceClient(conn)
+}
+
+func (f *fakeLedger) ExportTransactionsCSV(ctx context.Context, req *ledgerv1.ExportTransactionsCSVRequest) (*ledgerv1.CSVFile, error) {
+	if err := f.before(ctx); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var b strings.Builder
+	b.WriteString("id,date,category,amount,description\n")
+	n := 0
+	for _, t := range f.txs {
+		if (req.GetFrom() != "" && t.GetDate() < req.GetFrom()) || (req.GetTo() != "" && t.GetDate() > req.GetTo()) {
+			continue
+		}
+		fmt.Fprintf(&b, "%d,%s,%s,%.2f,%s\n", t.GetId(), t.GetDate(), t.GetCategory(), t.GetAmount(), t.GetDescription())
+		n++
+	}
+	return &ledgerv1.CSVFile{Data: []byte(b.String()), Rows: int32(n)}, nil
+}
+
+// ImportTransactionsCSV: упрощённо — строки "date,category,amount".
+func (f *fakeLedger) ImportTransactionsCSV(ctx context.Context, req *ledgerv1.ImportTransactionsCSVRequest) (*ledgerv1.ImportTransactionsResponse, error) {
+	if f.hangImport {
+		dl, _ := ctx.Deadline()
+		time.Sleep(time.Until(dl) - 30*time.Millisecond)
+		st, _ := status.New(codes.DeadlineExceeded, "request timeout").WithDetails(&ledgerv1.ImportTransactionsResponse{Total: 3, Accepted: 2})
+		return nil, st.Err()
+	}
+	if err := f.before(ctx); err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	f.lastCSV = req
+	f.mu.Unlock()
+
+	lines := strings.Split(strings.TrimSpace(string(req.GetData())), "\n")
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "date,category,amount") {
+		return nil, status.Error(codes.InvalidArgument, "invalid csv: header must contain columns date, category, amount")
+	}
+	resp := &ledgerv1.ImportTransactionsResponse{}
+	for i, line := range lines[1:] {
+		resp.Total++
+		p := strings.Split(line, ",")
+		amount, _ := strconv.ParseFloat(p[2], 64)
+		if _, err := f.add(&ledgerv1.CreateTransactionRequest{Date: p[0], Category: p[1], Amount: amount}); err != nil {
+			resp.Rejected++
+			resp.Errors = append(resp.Errors, &ledgerv1.ImportError{Index: int32(i + 2), Error: status.Convert(err).Message()})
+			continue
+		}
+		resp.Accepted++
+	}
+	return resp, nil
 }

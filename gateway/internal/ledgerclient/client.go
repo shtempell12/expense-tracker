@@ -14,6 +14,8 @@ import (
 	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
+const maxMsgSize = 32 << 20
+
 type Client struct {
 	ledgerv1.LedgerServiceClient
 	conn   *grpc.ClientConn
@@ -24,7 +26,10 @@ type Client struct {
 // New создаёт клиента. Само соединение устанавливается лениво, при первом
 // вызове, поэтому New не падает, если Ledger ещё не поднялся.
 func New(addr string) (*Client, error) {
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxMsgSize)), // большой CSV-экспорт
+	)
 	if err != nil {
 		return nil, fmt.Errorf("create grpc client for %s: %w", addr, err)
 	}

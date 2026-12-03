@@ -34,7 +34,10 @@ import (
 	"github.com/shtempell12/expense-tracker/ledger/migrations"
 )
 
-const shutdownTimeout = 10 * time.Second
+const (
+	shutdownTimeout = 10 * time.Second
+	maxMsgSize      = 16 << 20
+)
 
 func main() {
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
@@ -92,7 +95,10 @@ func serve() error {
 		return fmt.Errorf("listen %s: %w", addr, err)
 	}
 
-	srv := grpc.NewServer(grpc.UnaryInterceptor(logUnary))
+	srv := grpc.NewServer(
+		grpc.UnaryInterceptor(logUnary),
+		grpc.MaxRecvMsgSize(maxMsgSize), // CSV-файлы больше стандартных 4 МБ
+	)
 	ledgerv1.RegisterLedgerServiceServer(srv, grpcserver.New(svc))
 	hs := health.NewServer()
 	healthpb.RegisterHealthServer(srv, hs)

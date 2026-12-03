@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -240,5 +241,58 @@ func TestToStatus(t *testing.T) {
 	// внутренние подробности наружу не уходят
 	if msg := status.Convert(toStatus("test", errors.New("password=secret"))).Message(); msg != "internal error" {
 		t.Errorf("internal message = %q", msg)
+	}
+}
+
+func TestCSV(t *testing.T) {
+	t.Parallel()
+	c := startServer(t, app.NewInMemory())
+	ctx := context.Background()
+	c.SetBudget(ctx, &ledgerv1.CreateBudgetRequest{Category: "еда", Limit: 500})
+
+	resp, err := c.ImportTransactionsCSV(ctx, &ledgerv1.ImportTransactionsCSVRequest{
+		Data: []byte("date;category;amount;description\n10.09.2025;еда;300;обед\n2025-09-11;кафе;abc;\n2025-09-12;еда;300;\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetTotal() != 3 || resp.GetAccepted() != 1 || len(resp.GetErrors()) != 2 ||
+		resp.GetErrors()[0].GetIndex() != 3 || resp.GetErrors()[1].GetIndex() != 4 {
+		t.Errorf("import = %v", resp)
+	}
+
+	file, err := c.ExportTransactionsCSV(ctx, &ledgerv1.ExportTransactionsCSVRequest{From: "2025-09-01", To: "2025-09-30"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.GetRows() != 1 || !strings.Contains(string(file.GetData()), "2025-09-10,еда,300.00,обед") {
+		t.Errorf("export = %d rows, %q", file.GetRows(), file.GetData())
+	}
+
+	_, err = c.ImportTransactionsCSV(ctx, &ledgerv1.ImportTransactionsCSVRequest{Data: []byte("a,b\n1,2\n")})
+	wantCode(t, err, codes.InvalidArgument, "invalid csv")
+	_, err = c.ImportTransactionsCSV(ctx, &ledgerv1.ImportTransactionsCSVRequest{Data: []byte("x"), Workers: 99})
+	wantCode(t, err, codes.InvalidArgument, "workers")
+	_, err = c.ExportTransactionsCSV(ctx, &ledgerv1.ExportTransactionsCSVRequest{From: "2025-10-01", To: "2025-09-01"})
+	wantCode(t, err, codes.InvalidArgument, "invalid period")
+}
+
+func (hangingImport) ImportTransactionsCSV(ctx context.Context, _ io.Reader, _ int) (domain.ImportSummary, error) {
+	<-ctx.Done()
+	return domain.ImportSummary{Total: 5, Accepted: 2, Errors: []domain.ImportError{}}, ctx.Err()
+}
+
+func TestImportCSVTimeoutReturnsPartial(t *testing.T) {
+	t.Parallel()
+	c := startServer(t, hangingImport{app.NewInMemory()})
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := c.ImportTransactionsCSV(ctx, &ledgerv1.ImportTransactionsCSVRequest{Data: []byte("date,category,amount\n")})
+	st, _ := status.FromError(err)
+	if st.Code() != codes.DeadlineExceeded || len(st.Details()) != 1 {
+		t.Fatalf("status = %v, details %v", st.Code(), st.Details())
+	}
+	if p := st.Details()[0].(*ledgerv1.ImportTransactionsResponse); p.GetAccepted() != 2 {
+		t.Errorf("partial = %v", p)
 	}
 }

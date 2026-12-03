@@ -4,6 +4,7 @@
 package grpcserver
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -106,12 +107,9 @@ func (s *Server) GetReportSummary(ctx context.Context, req *ledgerv1.ReportSumma
 // Элементы с неверной датой отклоняются сразу, остальные уходят в сервис;
 // индексы ошибок в ответе — индексы во входном массиве.
 func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTransactionsRequest) (*ledgerv1.ImportTransactionsResponse, error) {
-	workers := int(req.GetWorkers())
-	if workers == 0 {
-		workers = service.DefaultImportWorkers
-	}
-	if workers < 1 || workers > service.MaxImportWorkers {
-		return nil, status.Errorf(codes.InvalidArgument, "workers must be a number from 1 to %d, got %d", service.MaxImportWorkers, workers)
+	workers, err := checkWorkers(req.GetWorkers())
+	if err != nil {
+		return nil, err
 	}
 
 	items := req.GetTransactions()
@@ -128,28 +126,88 @@ func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTra
 		indexes = append(indexes, i)
 	}
 
-	if dl, ok := ctx.Deadline(); ok && time.Until(dl) > 2*importMargin {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithDeadline(ctx, dl.Add(-importMargin))
-		defer cancel()
-	}
+	ctx, cancel := withImportMargin(ctx)
+	defer cancel()
 
 	sum, err := s.svc.ImportTransactions(ctx, txs, workers)
 	resp := mergeImport(len(items), sum, indexes, parseErrs)
-
 	if err != nil {
-		st := toStatus("import", err)
-		if st, ok := status.FromError(st); ok && (st.Code() == codes.DeadlineExceeded || st.Code() == codes.Canceled) {
-			log.Printf("import aborted: %v (accepted %d of %d)", err, resp.Accepted, resp.Total)
-			// частичный результат кладём в details статуса
-			if withDetails, derr := st.WithDetails(resp); derr == nil {
-				return nil, withDetails.Err()
-			}
-			return nil, st.Err()
-		}
-		return nil, st
+		return nil, importStatus("import", err, resp)
 	}
 	return resp, nil
+}
+
+func (s *Server) ExportTransactionsCSV(ctx context.Context, req *ledgerv1.ExportTransactionsCSVRequest) (*ledgerv1.CSVFile, error) {
+	var buf bytes.Buffer
+	n, err := s.svc.ExportTransactionsCSV(ctx, req.GetFrom(), req.GetTo(), &buf)
+	if err != nil {
+		return nil, toStatus("export csv", err)
+	}
+	return &ledgerv1.CSVFile{Data: buf.Bytes(), Rows: int32(n)}, nil
+}
+
+// ImportTransactionsCSV — импорт CSV-файла. При таймауте, как и в
+// ImportTransactions, частичный результат уходит в details статуса.
+func (s *Server) ImportTransactionsCSV(ctx context.Context, req *ledgerv1.ImportTransactionsCSVRequest) (*ledgerv1.ImportTransactionsResponse, error) {
+	workers, err := checkWorkers(req.GetWorkers())
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := withImportMargin(ctx)
+	defer cancel()
+
+	sum, err := s.svc.ImportTransactionsCSV(ctx, bytes.NewReader(req.GetData()), workers)
+	resp := summaryToProto(sum)
+	if err != nil {
+		return nil, importStatus("import csv", err, resp)
+	}
+	return resp, nil
+}
+
+func checkWorkers(w int32) (int, error) {
+	workers := int(w)
+	if workers == 0 {
+		workers = service.DefaultImportWorkers
+	}
+	if workers < 1 || workers > service.MaxImportWorkers {
+		return 0, status.Errorf(codes.InvalidArgument, "workers must be a number from 1 to %d, got %d", service.MaxImportWorkers, workers)
+	}
+	return workers, nil
+}
+
+// withImportMargin сокращает дедлайн на importMargin, чтобы успеть вернуть
+// частичный результат до того, как клиент сам оборвёт вызов.
+func withImportMargin(ctx context.Context) (context.Context, context.CancelFunc) {
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) > 2*importMargin {
+		return context.WithDeadline(ctx, dl.Add(-importMargin))
+	}
+	return ctx, func() {}
+}
+
+// importStatus — статус ошибки импорта; при таймауте/отмене в details
+// кладётся частичный результат.
+func importStatus(op string, err error, partial *ledgerv1.ImportTransactionsResponse) error {
+	st := status.Convert(toStatus(op, err))
+	if st.Code() == codes.DeadlineExceeded || st.Code() == codes.Canceled {
+		log.Printf("%s aborted: %v (accepted %d of %d)", op, err, partial.Accepted, partial.Total)
+		if withDetails, derr := st.WithDetails(partial); derr == nil {
+			return withDetails.Err()
+		}
+	}
+	return st.Err()
+}
+
+func summaryToProto(sum domain.ImportSummary) *ledgerv1.ImportTransactionsResponse {
+	resp := &ledgerv1.ImportTransactionsResponse{
+		Total:    int32(sum.Total),
+		Accepted: int32(sum.Accepted),
+		Rejected: int32(sum.Rejected),
+		Errors:   make([]*ledgerv1.ImportError, 0, len(sum.Errors)),
+	}
+	for _, e := range sum.Errors {
+		resp.Errors = append(resp.Errors, &ledgerv1.ImportError{Index: int32(e.Index), Error: e.Error})
+	}
+	return resp
 }
 
 func mergeImport(total int, sum domain.ImportSummary, indexes []int, parseErrs []*ledgerv1.ImportError) *ledgerv1.ImportTransactionsResponse {
@@ -203,6 +261,7 @@ var validationErrors = []error{
 	domain.ErrEmptyDate,
 	domain.ErrDateInTheFuture,
 	domain.ErrInvalidPeriod,
+	domain.ErrInvalidCSV,
 }
 
 // toStatus переводит ошибку сервиса в gRPC-статус:

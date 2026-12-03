@@ -80,6 +80,21 @@ message ImportTransactionsResponse {
   repeated ImportError errors = 4;
 }
 
+message ExportTransactionsCSVRequest {
+  string from = 1; // пусто — без ограничения
+  string to = 2;
+}
+
+message CSVFile {
+  bytes data = 1;
+  int32 rows = 2; // строк данных без заголовка
+}
+
+message ImportTransactionsCSVRequest {
+  bytes data = 1; // содержимое CSV-файла
+  int32 workers = 2;
+}
+
 service LedgerService {
   rpc AddTransaction(CreateTransactionRequest) returns (Transaction);
   rpc ListTransactions(google.protobuf.Empty) returns (ListTransactionsResponse);
@@ -89,4 +104,8 @@ service LedgerService {
   // пакетный импорт (POST /api/transactions/bulk). При таймауте возвращает
   // DeadlineExceeded, в details — ImportTransactionsResponse с тем, что успели.
   rpc ImportTransactions(ImportTransactionsRequest) returns (ImportTransactionsResponse);
+  // выгрузка транзакций в CSV (GET /api/transactions/export.csv)
+  rpc ExportTransactionsCSV(ExportTransactionsCSVRequest) returns (CSVFile);
+  // загрузка CSV (POST /api/transactions/import.csv); индексы ошибок — номера строк файла
+  rpc ImportTransactionsCSV(ImportTransactionsCSVRequest) returns (ImportTransactionsResponse);
 }

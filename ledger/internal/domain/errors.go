@@ -11,4 +11,5 @@ var (
 
 	ErrBudgetExceeded = errors.New("budget exceeded")
 	ErrInvalidPeriod  = errors.New("invalid period")
+	ErrInvalidCSV     = errors.New("invalid csv")
 )

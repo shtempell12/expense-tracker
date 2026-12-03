@@ -22,6 +22,12 @@ type Service interface {
 	ListTransactions(ctx context.Context) ([]domain.Transaction, error)
 	GetReportSummary(ctx context.Context, from, to string) (domain.ReportSummary, error)
 	ImportTransactions(ctx context.Context, txs []domain.Transaction, workers int) (domain.ImportSummary, error)
+
+	// ExportTransactionsCSV пишет транзакции за период в CSV (пустые from/to — без ограничения).
+	ExportTransactionsCSV(ctx context.Context, from, to string, w io.Writer) (int, error)
+	// ImportTransactionsCSV разбирает CSV и импортирует строки через worker-pool.
+	// Индексы ошибок в сводке — номера строк файла (заголовок — строка 1).
+	ImportTransactionsCSV(ctx context.Context, r io.Reader, workers int) (domain.ImportSummary, error)
 }
 
 // Cache — key-value кеш с TTL (реализация — Redis в internal/cache).
