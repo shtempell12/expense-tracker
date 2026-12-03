@@ -43,7 +43,7 @@ func TestGRPCErrorMapping(t *testing.T) {
 	for _, c := range codesToHTTP {
 		f := newFakeLedger()
 		f.err = c.err
-		router := NewRouter(startFake(t, f), nil, DefaultRequestTimeout)
+		router := testRouter(t, startFake(t, f), nil, DefaultRequestTimeout)
 		for _, e := range endpoints {
 			t.Run(status.Code(c.err).String()+" "+e.method+" "+e.path, func(t *testing.T) {
 				rec := doRequest(t, router, e.method, e.path, e.body)
@@ -72,7 +72,7 @@ func TestReady(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			rec := doRequest(t, NewRouter(client, tt.ready, DefaultRequestTimeout), http.MethodGet, "/ready", "")
+			rec := doRequest(t, testRouter(t, client, tt.ready, DefaultRequestTimeout), http.MethodGet, "/ready", "")
 			checkResponse(t, rec, tt.want)
 			resp := decode[ReadyResponse](t, rec)
 			if (tt.want == http.StatusOK) != (resp.Status == "ready") {
@@ -87,7 +87,7 @@ func TestReportCacheHeader(t *testing.T) {
 	for _, fromCache := range []bool{false, true} {
 		f := newFakeLedger()
 		f.fromCache = fromCache
-		router := NewRouter(startFake(t, f), nil, DefaultRequestTimeout)
+		router := testRouter(t, startFake(t, f), nil, DefaultRequestTimeout)
 		rec := doRequest(t, router, http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
 		checkResponse(t, rec, http.StatusOK)
 		want := map[bool]string{false: "MISS", true: "HIT"}[fromCache]

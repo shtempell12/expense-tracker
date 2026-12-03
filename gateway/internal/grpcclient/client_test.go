@@ -1,4 +1,4 @@
-package ledgerclient
+package grpcclient
 
 import (
 	"context"
@@ -23,7 +23,7 @@ func TestReady(t *testing.T) {
 	go func() { _ = srv.Serve(lis) }()
 	defer srv.Stop()
 
-	c, err := New(lis.Addr().String())
+	c, err := Dial("ledger", lis.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,7 +49,7 @@ func TestReadyLedgerDown(t *testing.T) {
 	addr := lis.Addr().String()
 	lis.Close() // никто не слушает
 
-	c, err := New(addr)
+	c, err := Dial("ledger", addr)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,7 +10,7 @@ func TestReportSummaryTimeout(t *testing.T) {
 	t.Parallel()
 	f := newFakeLedger()
 	f.delay = 5 * time.Second
-	router := NewRouter(startFake(t, f), nil, 50*time.Millisecond)
+	router := testRouter(t, startFake(t, f), nil, 50*time.Millisecond)
 
 	start := time.Now()
 	rec := doRequest(t, router, http.MethodGet, "/api/reports/summary?from=2025-09-01&to=2025-09-30", "")
@@ -28,7 +28,7 @@ func TestReportSummaryTimeout(t *testing.T) {
 func TestReportSummaryWithinTimeout(t *testing.T) {
 	t.Parallel()
 	f := newFakeLedger()
-	router := NewRouter(startFake(t, f), nil, time.Second)
+	router := testRouter(t, startFake(t, f), nil, time.Second)
 	doRequest(t, router, http.MethodPost, "/api/budgets", `{"category":"еда","limit":5000}`)
 	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":1234.56,"category":"еда","date":"2025-09-10"}`)
 	doRequest(t, router, http.MethodPost, "/api/transactions", `{"amount":789,"category":"транспорт","date":"2025-09-11"}`)
@@ -47,7 +47,7 @@ func TestDeadlinePropagatesToLedger(t *testing.T) {
 	t.Parallel()
 	got := make(chan time.Duration, 1)
 	f := &deadlineSpy{got: got}
-	router := NewRouter(startFakeServer(t, f), nil, 700*time.Millisecond)
+	router := testRouter(t, startFakeServer(t, f), nil, 700*time.Millisecond)
 	doRequest(t, router, http.MethodGet, "/api/transactions", "")
 	left := <-got
 	if left <= 0 || left > 700*time.Millisecond {

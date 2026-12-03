@@ -213,6 +213,12 @@ func startFake(t *testing.T, f *fakeLedger) ledgerv1.LedgerServiceClient {
 
 func startWith(t *testing.T, register func(*grpc.Server)) ledgerv1.LedgerServiceClient {
 	t.Helper()
+	return ledgerv1.NewLedgerServiceClient(startConn(t, register))
+}
+
+// startConn поднимает gRPC-сервер на bufconn и возвращает соединение к нему.
+func startConn(t *testing.T, register func(*grpc.Server)) *grpc.ClientConn {
+	t.Helper()
 	lis := bufconn.Listen(1 << 20)
 	srv := grpc.NewServer()
 	register(srv)
@@ -229,7 +235,7 @@ func startWith(t *testing.T, register func(*grpc.Server)) ledgerv1.LedgerService
 		conn.Close()
 		srv.Stop()
 	})
-	return ledgerv1.NewLedgerServiceClient(conn)
+	return conn
 }
 
 func (f *fakeLedger) ExportTransactionsCSV(ctx context.Context, req *ledgerv1.ExportTransactionsCSVRequest) (*ledgerv1.CSVFile, error) {

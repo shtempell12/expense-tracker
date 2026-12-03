@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package auth.v1;
+
+option go_package = "github.com/shtempell12/expense-tracker/auth/auth/v1;authv1";
+
+message RegisterRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message User {
+  int64 id = 1;
+  string email = 2;
+}
+
+message LoginRequest {
+  string email = 1;
+  string password = 2;
+}
+
+message LoginResponse {
+  string access_token = 1;
+  string token_type = 2;  // "Bearer"
+  int64 expires_in = 3;   // секунды
+}
+
+// AuthService — регистрация и логин. Токен — JWT (HS256), его проверяет
+// Gateway тем же секретом JWT_SECRET.
+service AuthService {
+  rpc Register(RegisterRequest) returns (User);
+  rpc Login(LoginRequest) returns (LoginResponse);
+}

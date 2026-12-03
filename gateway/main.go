@@ -11,8 +11,11 @@ import (
 	"syscall"
 	"time"
 
+	authv1 "github.com/shtempell12/expense-tracker/gateway/auth/v1"
 	"github.com/shtempell12/expense-tracker/gateway/internal/api"
-	"github.com/shtempell12/expense-tracker/gateway/internal/ledgerclient"
+	"github.com/shtempell12/expense-tracker/gateway/internal/auth"
+	"github.com/shtempell12/expense-tracker/gateway/internal/grpcclient"
+	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -23,13 +26,24 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	ledgerAddr := getenv("LEDGER_ADDR", "localhost:50051")
-	client, err := ledgerclient.New(ledgerAddr)
+	// секрет обязателен: без него gateway не запустится
+	verifier, err := auth.NewVerifier(os.Getenv("JWT_SECRET"))
 	if err != nil {
 		log.Fatalf("gateway: %v", err)
 	}
-	defer client.Close()
-	client.WaitReady(ctx, 10*time.Second)
+
+	ledgerConn, err := grpcclient.Dial("ledger", getenv("LEDGER_ADDR", "localhost:50051"))
+	if err != nil {
+		log.Fatalf("gateway: %v", err)
+	}
+	defer ledgerConn.Close()
+	authConn, err := grpcclient.Dial("auth", getenv("AUTH_ADDR", "localhost:50052"))
+	if err != nil {
+		log.Fatalf("gateway: %v", err)
+	}
+	defer authConn.Close()
+	ledgerConn.WaitReady(ctx, 10*time.Second)
+	authConn.WaitReady(ctx, 10*time.Second)
 
 	addr := ":" + getenv("HTTP_PORT", "8080")
 	timeout := api.DefaultRequestTimeout
@@ -48,12 +62,21 @@ func main() {
 		if shuttingDown.Load() {
 			return errShuttingDown
 		}
-		return client.Ready(ctx)
+		if err := ledgerConn.Ready(ctx); err != nil {
+			return err
+		}
+		return authConn.Ready(ctx)
 	}
 
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           api.NewRouter(client, ready, timeout),
+		Addr: addr,
+		Handler: api.NewRouter(api.Config{
+			Ledger:  ledgerv1.NewLedgerServiceClient(ledgerConn),
+			Auth:    authv1.NewAuthServiceClient(authConn),
+			Tokens:  verifier,
+			Ready:   ready,
+			Timeout: timeout,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

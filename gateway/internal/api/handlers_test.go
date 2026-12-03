@@ -10,10 +10,20 @@ import (
 
 const jsonContentType = "application/json; charset=utf-8"
 
+// doRequest отправляет запрос с валидным токеном (как залогиненный пользователь).
 func doRequest(t *testing.T, h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	return doRequestAuth(t, h, method, path, body, "Bearer "+testToken(t))
+}
+
+// doRequestAuth — запрос с заданным заголовком Authorization (пусто — без него).
+func doRequestAuth(t *testing.T, h http.Handler, method, path, body, authHeader string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
+	if authHeader != "" {
+		req.Header.Set("Authorization", authHeader)
+	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -49,7 +59,7 @@ func checkErrorBody(t *testing.T, rec *httptest.ResponseRecorder, wantContains s
 func newTestRouter(t *testing.T) (http.Handler, *fakeLedger) {
 	t.Helper()
 	f := newFakeLedger()
-	return NewRouter(startFake(t, f), nil, DefaultRequestTimeout), f
+	return testRouter(t, startFake(t, f), nil, DefaultRequestTimeout), f
 }
 
 func TestPing(t *testing.T) {

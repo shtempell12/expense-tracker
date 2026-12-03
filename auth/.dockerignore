@@ -1,0 +1,4 @@
+cmd/auth/auth
+*.out
+*.html
+.env

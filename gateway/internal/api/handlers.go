@@ -152,8 +152,10 @@ func httpStatus(code codes.Code) int {
 	switch code {
 	case codes.InvalidArgument:
 		return http.StatusBadRequest
-	case codes.FailedPrecondition, codes.Aborted:
+	case codes.FailedPrecondition, codes.Aborted, codes.AlreadyExists:
 		return http.StatusConflict
+	case codes.Unauthenticated:
+		return http.StatusUnauthorized
 	case codes.DeadlineExceeded, codes.Canceled:
 		return http.StatusGatewayTimeout
 	default:
@@ -162,7 +164,8 @@ func httpStatus(code codes.Code) int {
 }
 
 // writeGRPCError переводит ошибку gRPC-вызова в HTTP-ответ:
-// InvalidArgument → 400, FailedPrecondition/Aborted → 409,
+// InvalidArgument → 400, Unauthenticated → 401,
+// FailedPrecondition/Aborted/AlreadyExists → 409,
 // DeadlineExceeded (и отмена) → 504, остальное → 500.
 func writeGRPCError(w http.ResponseWriter, r *http.Request, op string, err error) {
 	st := status.Convert(err)
@@ -196,7 +199,9 @@ func decodeJSON(r *http.Request, dst any) error {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	if err := json.NewEncoder(w).Encode(v); err != nil {
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false) // не превращать <, >, & в \u003c и т.п.
+	if err := enc.Encode(v); err != nil {
 		log.Printf("write response: %v", err)
 	}
 }

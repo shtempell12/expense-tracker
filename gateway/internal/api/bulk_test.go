@@ -107,7 +107,7 @@ func TestBulkTimeout(t *testing.T) {
 		t.Parallel()
 		f := newFakeLedger()
 		f.hangImport = true
-		router := NewRouter(startFake(t, f), nil, 300*time.Millisecond)
+		router := testRouter(t, startFake(t, f), nil, 300*time.Millisecond)
 
 		rec := doRequest(t, router, http.MethodPost, "/api/transactions/bulk", body)
 		checkResponse(t, rec, http.StatusGatewayTimeout)
@@ -121,7 +121,7 @@ func TestBulkTimeout(t *testing.T) {
 		t.Parallel()
 		f := newFakeLedger()
 		f.delay = 5 * time.Second
-		router := NewRouter(startFake(t, f), nil, 50*time.Millisecond)
+		router := testRouter(t, startFake(t, f), nil, 50*time.Millisecond)
 
 		rec := doRequest(t, router, http.MethodPost, "/api/transactions/bulk", body)
 		checkResponse(t, rec, http.StatusGatewayTimeout)

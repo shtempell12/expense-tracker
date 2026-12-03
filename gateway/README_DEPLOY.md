@@ -35,6 +35,8 @@ nano .env
 Что поменять в `.env` на сервере:
 
 - `POSTGRES_PASSWORD` — свой пароль, и его же подставить в `DATABASE_URL`;
+- `JWT_SECRET` — свой секрет подписи токенов: `openssl rand -hex 32`
+  (значение из примера на сервере использовать нельзя);
 - `GATEWAY_PORT=8080` — порт, на котором gateway будет доступен снаружи;
 - `LEDGER_ADDR` трогать не нужно: в compose gateway сам ходит на `ledger:50051`.
   Порт ledger наружу не публикуется.
@@ -64,7 +66,8 @@ sudo ufw status
 ```bash
 docker compose up -d --wait db            # база, ждём healthy
 docker compose run --rm migrate           # миграции goose (вшиты в образ ledger)
-docker compose up -d --build --wait ledger gateway
+docker compose run --rm auth-migrate      # таблица users
+docker compose up -d --build --wait ledger auth gateway
 docker compose ps
 ```
 
@@ -74,7 +77,7 @@ docker compose ps
 Логи:
 
 ```bash
-docker compose logs -f gateway ledger     # или make logs
+docker compose logs -f gateway ledger auth   # или make logs
 ```
 
 Ожидаемые строки: `ledger: gRPC server listening on 0.0.0.0:50051`, затем
@@ -85,8 +88,10 @@ docker compose logs -f gateway ledger     # или make logs
 ```bash
 curl http://<VM_IP>:8080/ping
 curl http://<VM_IP>:8080/ready
-curl -X POST http://<VM_IP>:8080/api/budgets -d '{"category":"еда","limit":5000}'
-curl http://<VM_IP>:8080/api/transactions
+curl -X POST http://<VM_IP>:8080/api/auth/register -d '{"email":"me@example.com","password":"secret123"}'
+curl -X POST http://<VM_IP>:8080/api/auth/login -d '{"email":"me@example.com","password":"secret123"}'
+TOKEN=<access_token из ответа>
+curl -H "Authorization: Bearer $TOKEN" http://<VM_IP>:8080/api/transactions
 ```
 
 ## Обновление

@@ -1,19 +1,28 @@
 # expense-tracker
 
 Учёт личных трат: Gateway (HTTP) → Ledger (gRPC, бизнес-логика) →
-PostgreSQL + Redis. Всё разворачивается через Docker Compose.
+PostgreSQL + Redis, Auth (gRPC) выдаёт JWT. Всё разворачивается через Docker Compose.
 
 ## Быстрый старт
 
 ```bash
 cp .env.example .env     # заполнить значения
 make migrate-up          # поднять db в compose и применить миграции Goose
-make compose-up          # поднять db + redis + ledger + gateway
+make compose-up          # поднять db + redis + ledger + auth + gateway
 # проверки:
 curl http://localhost:8080/ping
 curl http://localhost:8080/ready
-curl http://localhost:8080/api/transactions
+
+# все /api/... кроме /api/auth/* требуют JWT
+curl -X POST localhost:8080/api/auth/register -d '{"email":"me@example.com","password":"secret123"}'
+TOKEN=$(curl -s -X POST localhost:8080/api/auth/login \
+  -d '{"email":"me@example.com","password":"secret123"}' | sed -E 's/.*"access_token":"([^"]+)".*/\1/')
+curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/transactions
 ```
+
+> В разделах ДЗ 1–12 ниже примеры curl написаны без токена, на тот момент
+> авторизации ещё не было. Сейчас к каждому запросу `/api/...` нужно добавить
+> `-H "Authorization: Bearer $TOKEN"`, иначе придёт 401.
 
 Подробности — в разделе [ДЗ 12](#дз-12--grpc-makefile-env).
 
@@ -688,6 +697,10 @@ protoc -I ./proto \
 | `REDIS_ADDR`, `REDIS_DB`, `REDIS_PASSWORD` | ledger | `localhost:6379`, `0`, — | Redis (в compose — `redis:6379`) |
 | `GRPC_PORT` | ledger, compose | `50051` | порт gRPC-сервера (слушает `0.0.0.0`) |
 | `LEDGER_ADDR` | gateway | `localhost:50051` | адрес Ledger (в compose — `ledger:50051`) |
+| `AUTH_ADDR` | gateway | `localhost:50052` | адрес Auth (в compose — `auth:50052`) |
+| `AUTH_GRPC_PORT` | auth, compose | `50052` | порт gRPC-сервера Auth |
+| `JWT_SECRET` | auth, gateway | — (обязательна) | секрет подписи JWT, ≥ 32 символов |
+| `JWT_TTL` | auth | `24h` | срок жизни токена |
 | `HTTP_PORT` | gateway | `8080` | порт HTTP внутри процесса/контейнера |
 | `GATEWAY_PORT` | compose | `8080` | порт gateway на хосте |
 | `REQUEST_TIMEOUT` | gateway | `2s` | таймаут на каждый `/api/...` запрос, он же gRPC deadline |
@@ -850,3 +863,70 @@ curl -F "file=@examples/bank.csv" "localhost:8080/api/transactions/import.csv?wo
 ```
 
 `examples/bank.csv` — пример выгрузки банка с ошибками в нескольких строках.
+
+## Итоговый проект: JWT-авторизация (сервис Auth)
+
+```
+POST /api/auth/register ─┐
+POST /api/auth/login ────┴─► gateway ──gRPC──► auth :50052 ──► PostgreSQL (users)
+                                                 │ подписывает JWT (HS256, JWT_SECRET)
+GET/POST /api/... + Bearer ─► gateway: RequireAuth проверяет подпись, iss, exp ──► ledger
+```
+
+- **Auth** (`auth/`) — отдельный gRPC-сервис со слоями domain → repository
+  (pg, memory) → service → grpcserver, как в Ledger.
+  - Регистрация: email приводится к нижнему регистру и проверяется, пароль от 8
+    до 72 символов, хранится в **bcrypt**.
+  - Логин выдаёт JWT: `sub` — id пользователя, `email`, `iss=expense-tracker-auth`,
+    `exp` через `JWT_TTL`.
+  - Неверный email и неверный пароль снаружи неразличимы: одна ошибка и одно
+    время ответа.
+  - Таблица `users` создаётся миграцией Auth со своей таблицей версий
+    `auth_goose_db_version`, поэтому она не мешает миграциям Ledger в той же базе.
+- **Gateway** проверяет токен у себя (`gateway/internal/auth`, middleware
+  `RequireAuth`), без похода в Auth на каждый запрос.
+  - Принимается только HS256 с нашим секретом, `alg=none` и другие алгоритмы
+    отклоняются.
+  - Проверяются издатель и срок действия, допуск на рассинхрон часов — 30 с.
+- **Защищено** всё под `/api/`, кроме `/api/auth/register` и `/api/auth/login`.
+  Без авторизации доступны только `/ping`, `/ready` и `/docs`.
+- **Секреты из env.** `JWT_SECRET` (общий для auth и gateway, минимум 32 символа)
+  и `JWT_TTL`. Без секрета или с коротким секретом сервисы не стартуют, compose
+  тоже не поднимется (`${JWT_SECRET:?...}`). Для сервера: `openssl rand -hex 32`.
+
+| Ситуация | Код |
+|---|---|
+| регистрация ок | 201 `{"id":1,"email":"..."}` |
+| логин ок | 200 `{"access_token":"...","token_type":"Bearer","expires_in":86400}` |
+| неверный email / короткий пароль | 400 |
+| email уже занят | 409 (gRPC `AlreadyExists`) |
+| неверный логин или пароль | 401 (gRPC `Unauthenticated`) |
+| нет заголовка / не Bearer | 401 `missing bearer token...` |
+| подпись не сходится, чужой секрет, `alg=none` | 401 `invalid token` |
+| токен просрочен | 401 `token expired` |
+
+### Пример вызова защищённого API
+
+```bash
+curl -X POST localhost:8080/api/auth/register \
+  -d '{"email":"me@example.com","password":"secret123"}'
+# {"id":1,"email":"me@example.com"}
+
+curl -X POST localhost:8080/api/auth/login \
+  -d '{"email":"me@example.com","password":"secret123"}'
+# {"access_token":"eyJhbGciOiJIUzI1NiIs...","token_type":"Bearer","expires_in":86400}
+
+TOKEN=eyJhbGciOiJIUzI1NiIs...
+
+curl localhost:8080/api/budgets
+# 401 {"error":"missing bearer token: use header Authorization: Bearer <token> from POST /api/auth/login"}
+
+curl -H "Authorization: Bearer $TOKEN" -X POST localhost:8080/api/budgets \
+  -d '{"category":"еда","limit":5000}'
+# 201 {"category":"еда","limit":5000}
+
+curl -H "Authorization: Bearer $TOKEN" "localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31"
+```
+
+Данные общие для всех пользователей: токен открывает доступ к API, но траты и
+бюджеты не делятся по пользователям.
