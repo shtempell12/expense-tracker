@@ -24,6 +24,10 @@ curl -H "Authorization: Bearer $TOKEN" http://localhost:8080/api/transactions
 > авторизации ещё не было. Сейчас к каждому запросу `/api/...` нужно добавить
 > `-H "Authorization: Bearer $TOKEN"`, иначе придёт 401.
 
+**Документация API (Swagger UI): http://localhost:8080/docs**, спецификация
+OpenAPI 3 — [`gateway/internal/docs/openapi.yaml`](gateway/internal/docs/openapi.yaml)
+(также отдаётся по `/docs/openapi.yaml`).
+
 Подробности — в разделе [ДЗ 12](#дз-12--grpc-makefile-env).
 
 ## ДЗ 1 — hello
@@ -930,3 +934,18 @@ curl -H "Authorization: Bearer $TOKEN" "localhost:8080/api/reports/summary?from=
 
 Данные общие для всех пользователей: токен открывает доступ к API, но траты и
 бюджеты не делятся по пользователям.
+
+## Итоговый проект: Swagger / OpenAPI
+
+- Спецификация: [`gateway/internal/docs/openapi.yaml`](gateway/internal/docs/openapi.yaml)
+  (OpenAPI 3.0.3). Описаны все эндпоинты, схемы запросов и ответов, коды ошибок,
+  авторизация `bearerAuth`.
+- Файл вшит в бинарь gateway (`go:embed`) и отдаётся без авторизации:
+  - `GET /docs` — Swagger UI (скрипты UI грузятся с unpkg);
+  - `GET /docs/openapi.yaml` — сама спецификация.
+- Как пользоваться: открыть http://localhost:8080/docs, выполнить
+  `POST /api/auth/login`, нажать **Authorize** и вставить `access_token`.
+  После этого запросы можно отправлять прямо со страницы.
+- Тест `TestOpenAPISpecMatchesRouter` следит, чтобы документация не разошлась с
+  кодом: каждый маршрут роутера описан, лишних путей нет, все `$ref` ведут на
+  существующие схемы.

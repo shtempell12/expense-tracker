@@ -6,6 +6,7 @@ import (
 
 	authv1 "github.com/shtempell12/expense-tracker/gateway/auth/v1"
 	"github.com/shtempell12/expense-tracker/gateway/internal/auth"
+	"github.com/shtempell12/expense-tracker/gateway/internal/docs"
 	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
@@ -64,6 +65,8 @@ func NewRouter(cfg Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /ping", h.Ping)
 	mux.HandleFunc("GET /ready", h.Ready)
+	mux.HandleFunc("GET /docs", docs.UI)
+	mux.HandleFunc("GET /docs/openapi.yaml", docs.SpecHandler)
 	mux.Handle("/api/", http.StripPrefix("/api", Timeout(timeout)(api)))
 	mux.HandleFunc("/", notFound)
 
