@@ -129,5 +129,17 @@ services:
     stop_grace_period: 15s
     restart: unless-stopped
 
+  # Публичный адрес для Google Таблиц (Apps Script ходит с серверов Google).
+  # Запускается отдельно: make tunnel (или docker compose --profile public up -d tunnel),
+  # адрес вида https://xxxx.trycloudflare.com — make tunnel-url.
+  tunnel:
+    image: cloudflare/cloudflared:2025.11.1
+    command: ["tunnel", "--no-autoupdate", "--url", "http://gateway:8080"]
+    depends_on:
+      gateway:
+        condition: service_healthy
+    profiles: ["public"]
+    restart: unless-stopped
+
 volumes:
   pgdata:

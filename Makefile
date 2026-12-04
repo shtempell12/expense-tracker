@@ -12,7 +12,7 @@ AUTH_TABLE := auth_goose_db_version
 BIN        := bin
 
 .PHONY: help build test proto migrate-up migrate-down migrate-down-auth migrate-status \
-        compose-up compose-down compose-ps logs run-ledger run-auth run-gateway clean
+        compose-up compose-down compose-ps tunnel tunnel-url tunnel-down logs run-ledger run-auth run-gateway clean
 
 help:
 	@echo "make build          - собрать bin/gateway и bin/ledger"
@@ -23,6 +23,7 @@ help:
 	@echo "make compose-up     - поднять стенд (db, redis, migrate, ledger, auth, gateway)"
 	@echo "make compose-down   - остановить стенд"
 	@echo "make logs           - логи gateway, ledger, auth и db"
+	@echo "make tunnel         - публичный адрес API для Google Таблиц (cloudflared)"
 
 build:
 	cd ledger && CGO_ENABLED=0 go build -ldflags "-s -w" -o ../$(BIN)/ledger ./cmd/ledger
@@ -70,7 +71,22 @@ compose-up:
 	docker compose up -d --build --wait
 
 compose-down:
-	docker compose down
+	docker compose --profile public down
+
+# публичный адрес через Cloudflare Quick Tunnel (для Google Таблиц)
+tunnel:
+	docker compose --profile public up -d tunnel
+	@echo "ждём адрес туннеля..."
+	@for i in $$(seq 1 30); do \
+		url=$$(docker compose logs tunnel 2>/dev/null | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1); \
+		if [ -n "$$url" ]; then echo "публичный адрес API: $$url"; exit 0; fi; sleep 1; \
+	done; echo "адрес не появился, смотрите: docker compose logs tunnel"; exit 1
+
+tunnel-url:
+	@docker compose logs tunnel 2>/dev/null | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
+
+tunnel-down:
+	docker compose --profile public stop tunnel
 
 compose-ps:
 	docker compose ps
