@@ -1,7 +1,6 @@
 # binaries
 /hello/hello
 /gateway/gateway
-/ledger/ledger
 /ledger/cmd/ledger/ledger
 *.exe
 cover.html
