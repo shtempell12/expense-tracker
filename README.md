@@ -46,7 +46,7 @@ Google Таблица / curl / Swagger UI
 | Redis-кеш отчёта | раздел «Redis (NoSQL)» в конце, заголовок `X-Cache` |
 | gRPC-разделение | `proto/`, `ledger/internal/grpcserver`, раздел ДЗ 12 |
 | JWT-авторизация | `auth/`, `gateway/internal/auth`, раздел «JWT-авторизация» |
-| Google Таблицы | `sheets/Code.gs`, раздел «Google Таблицы» |
+| Google Таблицы | `sheets/Code.gs`, раздел «Google Таблицы», [пример таблицы](https://docs.google.com/spreadsheets/d/15xHz4Yb9rEintNG7tddhFR2yCwZT46zojkYjlPmDWWo/edit?usp=sharing), [видео](https://drive.google.com/drive/folders/1JMpAsAYRyjayDjoA_xkCncILUw-LNZnj?usp=sharing) |
 | CSV-импорт и bulk | `POST /api/transactions/import.csv`, `POST /api/transactions/bulk` (ДЗ 10) |
 
 ## Быстрый старт
@@ -1068,20 +1068,14 @@ Google Таблица ──Apps Script (UrlFetchApp)──► https://xxxx.tryc
 
 ### Демонстрация сценария
 
-1. Бюджеты: `еда 5000`, `кафе 2000`, `транспорт 1500` → «Отправить бюджеты» →
-   в статусе `✓ сохранён`.
-2. Несколько трат за месяц, среди них одна, после которой «кафе» уйдёт за
-   лимит, и одна с датой в будущем → «Отправить новые транзакции» →
-   у нормальных строк `✓ сохранено`, у двух других `✗ budget exceeded...` и
-   `✗ date must not be in the future`. Отклонённые строки в базу не попали.
-3. «Отчёт за текущий месяц» → итог, траты по категориям, процент бюджета,
-   «кафе» подсвечено, круговая диаграмма.
-4. Включить автоотправку, добавить строку — статус `✓ id N` появляется сам.
-5. Для проверки на стороне API:
-   `curl -H "Authorization: Bearer $TOKEN" .../api/reports/summary?...`
-   возвращает те же цифры, повторный запрос — `X-Cache: HIT`.
+1. Бюджеты: еда 5000, кафе 2000, транспорт 1500. «Отправить бюджеты», в статусе `✓ сохранён`.
+2. Семь трат за декабрь, «Отправить новые транзакции». Пять сохранились, две нет:
+   одна трата в кафе не влезла в бюджет (`budget exceeded`), у другой дата в будущем.
+   Отклоненные строки в базу не попали.
+3. «Отчёт за текущий месяц»: итог 3850, траты по категориям, процент бюджета и диаграмма.
 
-Пример таблицы: _ссылка на таблицу (доступ «читатель»)_ — добавить после настройки.
+- Пример таблицы: [Аналитика трат](https://docs.google.com/spreadsheets/d/15xHz4Yb9rEintNG7tddhFR2yCwZT46zojkYjlPmDWWo/edit?usp=sharing)
+- Видео с демонстрацией: [папка на Google Диске](https://drive.google.com/drive/folders/1JMpAsAYRyjayDjoA_xkCncILUw-LNZnj?usp=sharing)
 
 ## Redis (NoSQL)
 
