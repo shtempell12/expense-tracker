@@ -14,7 +14,6 @@ import (
 	"github.com/shtempell12/expense-tracker/ledger/internal/repository/memory"
 )
 
-// logRecorder собирает строки лога, чтобы проверить heartbeat.
 type logRecorder struct {
 	mu    sync.Mutex
 	lines []string
@@ -45,7 +44,6 @@ func newSlowService(t *testing.T, delay time.Duration, logs *logRecorder) Servic
 		WithHeartbeat(20*time.Millisecond),
 		WithLogger(logs.logf),
 	)
-	// 20 категорий — 20 горутин
 	for i := 0; i < 20; i++ {
 		cat := fmt.Sprintf("cat-%02d", i)
 		if _, err := s.AddTransaction(ctx, domain.Transaction{Amount: float64(i + 1), Category: cat, Date: day("2025-09-10")}); err != nil {
@@ -71,7 +69,7 @@ func TestReportConcurrentSum(t *testing.T) {
 	if rep.Total != 210 || len(rep.Categories) != 20 {
 		t.Errorf("Total = %v, categories = %d", rep.Total, len(rep.Categories))
 	}
-	// последовательно было бы 20 × 100мс = 2с
+	// по очереди было бы 2 секунды
 	if elapsed > 1500*time.Millisecond {
 		t.Errorf("categories are not calculated in parallel: took %s", elapsed)
 	}
@@ -98,7 +96,6 @@ func TestReportTimeout(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
 	}
-	// расчёт должен оборваться сразу по ctx.Done(), а не ждать 5с
 	if elapsed > 2*time.Second {
 		t.Errorf("calculation was not aborted: took %s", elapsed)
 	}
@@ -109,7 +106,7 @@ func TestReportTimeout(t *testing.T) {
 		t.Errorf("no abort log, logs: %v", logs.lines)
 	}
 
-	// горутины расчёта и heartbeat не должны остаться висеть
+	// горутины не должны остаться
 	deadline := time.Now().Add(2 * time.Second)
 	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

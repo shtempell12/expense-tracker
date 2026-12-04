@@ -30,7 +30,7 @@ func TestBulkCreateTransactions(t *testing.T) {
 		if resp.Total != 5 || resp.Accepted != 2 || resp.Rejected != 3 {
 			t.Fatalf("summary = %+v", resp)
 		}
-		// 1 — нулевая сумма, 2 — дата, 3 — бюджет (450+600 > 1000)
+		// 1 - нулевая сумма, 2 - дата, 3 - бюджет (450+600 > 1000)
 		wantIdx := []int{1, 2, 3}
 		wantErr := []string{"amount must be positive", "YYYY-MM-DD", "budget exceeded"}
 		for i := range wantIdx {
@@ -41,7 +41,6 @@ func TestBulkCreateTransactions(t *testing.T) {
 		if n := svc.txCount(); n != 2 {
 			t.Errorf("saved %d transactions, want 2", n)
 		}
-		// в gRPC-запрос ушли все 5 элементов и число воркеров
 		if req := svc.lastImport; len(req.GetTransactions()) != 5 || req.GetWorkers() != 3 ||
 			req.GetTransactions()[0].GetDescription() != "ланч" {
 			t.Errorf("grpc request = %v", req)

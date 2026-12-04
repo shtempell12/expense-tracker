@@ -10,7 +10,7 @@ type CreateTransactionRequest struct {
 	Amount      float64 `json:"amount"`
 	Category    string  `json:"category"`
 	Description string  `json:"description"`
-	Date        string  `json:"date"` // YYYY-MM-DD, пусто — сегодня
+	Date        string  `json:"date"` // YYYY-MM-DD
 }
 
 type TransactionResponse struct {
@@ -40,8 +40,6 @@ type ReadyResponse struct {
 	Error  string `json:"error,omitempty"`
 }
 
-// ToProto — запрос для Ledger. Проверка полей и разбор даты — на стороне
-// Ledger, ошибки приходят как InvalidArgument.
 func (r CreateTransactionRequest) ToProto() *ledgerv1.CreateTransactionRequest {
 	return &ledgerv1.CreateTransactionRequest{
 		Amount:      r.Amount,
@@ -77,12 +75,10 @@ type CategoryReportResponse struct {
 }
 
 type ReportResponse struct {
-	From  string  `json:"from"`
-	To    string  `json:"to"`
-	Total float64 `json:"total"`
-	// ByCategory — суммы по категориям: {"еда": 1234.56, "транспорт": 789}
-	ByCategory map[string]float64 `json:"by_category"`
-	// Categories — подробно: сумма, лимит бюджета и процент его выполнения
+	From       string                   `json:"from"`
+	To         string                   `json:"to"`
+	Total      float64                  `json:"total"`
+	ByCategory map[string]float64       `json:"by_category"`
 	Categories []CategoryReportResponse `json:"categories"`
 }
 
@@ -117,8 +113,7 @@ type BulkImportResponse struct {
 	Errors   []BulkErrorResponse `json:"errors"`
 }
 
-// BulkTimeoutResponse — ответ 504 при прерванном импорте: ошибка и то,
-// что успели обработать.
+// ответ при таймауте импорта
 type BulkTimeoutResponse struct {
 	Error   string             `json:"error"`
 	Partial BulkImportResponse `json:"partial"`

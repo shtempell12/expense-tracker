@@ -150,7 +150,7 @@ func TestLoadBudgets(t *testing.T) {
 	}
 }
 
-// --- отчёт и кеш ---
+// отчет и кеш
 
 type fakeCache struct {
 	mu   sync.Mutex
@@ -294,7 +294,7 @@ func TestReportCache(t *testing.T) {
 		t.Errorf("second call: want same report from cache, got %+v", second)
 	}
 
-	// новая транзакция сбрасывает кеш отчётов
+	// новая трата чистит кеш
 	if _, err := s.AddTransaction(ctx, domain.Transaction{Amount: 300, Category: "одежда", Date: day("2025-09-20")}); err != nil {
 		t.Fatal(err)
 	}
@@ -313,7 +313,7 @@ func TestListBudgetsCache(t *testing.T) {
 	s := newTestService(fc)
 
 	mustSetBudget(t, s, domain.Budget{Category: "еда", Limit: 100})
-	mustListBudgets(t, s) // miss → set
+	mustListBudgets(t, s) // miss -> set
 	mustListBudgets(t, s) // hit
 	if fc.hits != 1 {
 		t.Errorf("hits = %d, want 1", fc.hits)

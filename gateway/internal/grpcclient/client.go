@@ -1,5 +1,4 @@
-// Package grpcclient — подключение Gateway к внутренним gRPC-сервисам
-// (Ledger, Auth) и проверка их готовности через gRPC health check.
+// Package grpcclient подключается к ledger и auth
 package grpcclient
 
 import (
@@ -22,8 +21,7 @@ type Conn struct {
 	addr   string
 }
 
-// Dial создаёт соединение. Само подключение ленивое, при первом вызове,
-// поэтому Dial не падает, если сервис ещё не поднялся.
+// Dial не ждет сервер, соединение откроется при первом вызове
 func Dial(name, addr string) (*Conn, error) {
 	conn, err := grpc.NewClient(addr,
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -35,7 +33,6 @@ func Dial(name, addr string) (*Conn, error) {
 	return &Conn{ClientConn: conn, health: healthpb.NewHealthClient(conn), name: name, addr: addr}, nil
 }
 
-// Ready проверяет, что сервис отвечает и готов.
 func (c *Conn) Ready(ctx context.Context) error {
 	resp, err := c.health.Check(ctx, &healthpb.HealthCheckRequest{})
 	if err != nil {
@@ -47,8 +44,7 @@ func (c *Conn) Ready(ctx context.Context) error {
 	return nil
 }
 
-// WaitReady ждёт готовности не дольше timeout и пишет результат в лог.
-// Не фатально: если сервис поднимется позже, gRPC переподключится сам.
+// WaitReady ждет пока сервис поднимется, но не дольше timeout
 func (c *Conn) WaitReady(ctx context.Context, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

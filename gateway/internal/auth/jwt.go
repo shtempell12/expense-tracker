@@ -1,4 +1,4 @@
-// Package auth — проверка JWT, выданных сервисом Auth.
+// Package auth проверяет jwt токены
 package auth
 
 import (
@@ -43,7 +43,7 @@ func NewVerifier(secret string) (*Verifier, error) {
 	return &Verifier{secret: []byte(secret), now: time.Now}, nil
 }
 
-// Verify проверяет подпись (только HS256), издателя и срок действия.
+// Verify проверяет подпись, издателя и срок
 func (v *Verifier) Verify(token string) (Claims, error) {
 	var c tokenClaims
 	_, err := jwt.ParseWithClaims(token, &c,

@@ -13,8 +13,7 @@ import (
 	"github.com/shtempell12/expense-tracker/ledger/internal/domain"
 )
 
-// Интеграционные тесты с настоящим PostgreSQL. Запускаются, только если
-// задан TEST_DATABASE_URL — таблицы будут очищены.
+// нужен TEST_DATABASE_URL, таблицы очищаются
 func setupDB(t *testing.T) (*BudgetRepo, *ExpenseRepo) {
 	t.Helper()
 	dsn := os.Getenv("TEST_DATABASE_URL")
@@ -127,7 +126,6 @@ func TestExpenseRepo(t *testing.T) {
 		t.Errorf("SumByCategoryInPeriod(кафе) = %v", sum)
 	}
 
-	// отменённый контекст прерывает SQL
 	cctx, cancel := context.WithCancel(ctx)
 	cancel()
 	if _, err := expenses.SumByCategoryInPeriod(cctx, "еда", from, to); !errors.Is(err, context.Canceled) {

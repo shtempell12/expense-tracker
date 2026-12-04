@@ -16,14 +16,11 @@ import (
 	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
-// ReadyFunc проверяет, готов ли Gateway обслуживать запросы
-// (Ledger доступен, сервис не останавливается).
 type ReadyFunc func(ctx context.Context) error
 
 const readyTimeout = time.Second
 
-// Handlers — HTTP-обработчики. Бизнес-логики здесь нет: каждый запрос
-// превращается в gRPC-вызов Ledger.
+// Handlers переводит http запросы в вызовы ledger
 type Handlers struct {
 	ledger ledgerv1.LedgerServiceClient
 	ready  ReadyFunc
@@ -37,8 +34,7 @@ func (h *Handlers) Ping(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"message": "pong"})
 }
 
-// Ready — GET /ready: 200, если Ledger отвечает на health check,
-// иначе 503. /ping только показывает, что процесс жив.
+// Ready проверяет что ledger и auth доступны
 func (h *Handlers) Ready(w http.ResponseWriter, r *http.Request) {
 	if h.ready != nil {
 		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
@@ -105,7 +101,6 @@ func (h *Handlers) ListBudgets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, resp)
 }
 
-// ReportSummary — GET /api/reports/summary?from=YYYY-MM-DD&to=YYYY-MM-DD.
 func (h *Handlers) ReportSummary(w http.ResponseWriter, r *http.Request) {
 	from, to, err := parsePeriod(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
 	if err != nil {
@@ -127,8 +122,7 @@ func (h *Handlers) ReportSummary(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, NewReportResponse(rep))
 }
 
-// parsePeriod проверяет даты from и to (YYYY-MM-DD) и что from <= to.
-// Ledger проверяет то же самое, но так плохой запрос не уходит дальше.
+// проверка дат from и to
 func parsePeriod(from, to string) (string, string, error) {
 	if from == "" || to == "" {
 		return "", "", errors.New("query parameters from and to are required (YYYY-MM-DD)")
@@ -147,7 +141,7 @@ func parsePeriod(from, to string) (string, string, error) {
 	return from, to, nil
 }
 
-// httpStatus — HTTP-статус для кода gRPC.
+// какой http статус отдать на код grpc
 func httpStatus(code codes.Code) int {
 	switch code {
 	case codes.InvalidArgument:
@@ -163,10 +157,6 @@ func httpStatus(code codes.Code) int {
 	}
 }
 
-// writeGRPCError переводит ошибку gRPC-вызова в HTTP-ответ:
-// InvalidArgument → 400, Unauthenticated → 401,
-// FailedPrecondition/Aborted/AlreadyExists → 409,
-// DeadlineExceeded (и отмена) → 504, остальное → 500.
 func writeGRPCError(w http.ResponseWriter, r *http.Request, op string, err error) {
 	st := status.Convert(err)
 	code := httpStatus(st.Code())
@@ -181,7 +171,6 @@ func writeGRPCError(w http.ResponseWriter, r *http.Request, op string, err error
 	}
 }
 
-// writeTimeout — единый ответ при таймауте или отмене запроса.
 func writeTimeout(w http.ResponseWriter, r *http.Request, err error) {
 	log.Printf("%s %s: request aborted: %v", r.Method, r.URL.Path, err)
 	writeError(w, http.StatusGatewayTimeout, "request timeout")

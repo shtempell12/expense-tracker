@@ -1,5 +1,4 @@
-// Package domain — сущности Ledger и контракты доступа к данным.
-// Не зависит ни от базы, ни от HTTP.
+// Package domain - модели и правила
 package domain
 
 import "time"
@@ -20,7 +19,7 @@ type Budget struct {
 type CategoryReport struct {
 	Category string
 	Spent    float64
-	Limit    float64 // 0 — бюджета нет
+	Limit    float64 // 0 - бюджета нет
 	Percent  float64 // процент использования бюджета
 }
 
@@ -30,17 +29,16 @@ type ReportSummary struct {
 	Total      float64
 	Categories []CategoryReport
 
-	// FromCache — отчёт взят из кеша. В сам кеш не сохраняется.
+	// взят ли отчет из кеша
 	FromCache bool `json:"-"`
 }
 
-// ImportError — ошибка импорта одного элемента пакета.
 type ImportError struct {
 	Index int    // индекс элемента во входном массиве
 	Error string // причина отказа
 }
 
-// ImportSummary — итог пакетного импорта транзакций.
+// ImportSummary - итог импорта
 type ImportSummary struct {
 	Total    int
 	Accepted int

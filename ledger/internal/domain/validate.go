@@ -6,8 +6,7 @@ import (
 	"time"
 )
 
-// Validatable — контракт для структур, которые умеют проверять свои поля.
-// Validate только возвращает ошибку, логирует вызывающий код.
+// Validatable - то что умеет себя проверять
 type Validatable interface {
 	Validate() error
 }
@@ -38,7 +37,6 @@ func (b Budget) Validate() error {
 	return nil
 }
 
-// CheckValid работает с любым типом, реализующим Validatable.
 func CheckValid(v Validatable) error {
 	return v.Validate()
 }

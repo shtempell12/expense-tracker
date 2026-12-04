@@ -1,4 +1,4 @@
-// Package pg — хранение пользователей в PostgreSQL.
+// Package pg - запросы к postgres
 package pg
 
 import (

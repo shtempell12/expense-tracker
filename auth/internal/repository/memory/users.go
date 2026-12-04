@@ -1,4 +1,4 @@
-// Package memory — пользователи в памяти, для тестов.
+// Package memory хранит пользователей в памяти, для тестов
 package memory
 
 import (

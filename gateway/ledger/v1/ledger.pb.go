@@ -155,7 +155,7 @@ type CreateTransactionRequest struct {
 	Amount        float64                `protobuf:"fixed64,1,opt,name=amount,proto3" json:"amount,omitempty"`
 	Category      string                 `protobuf:"bytes,2,opt,name=category,proto3" json:"category,omitempty"`
 	Description   string                 `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
-	Date          string                 `protobuf:"bytes,4,opt,name=date,proto3" json:"date,omitempty"` // пусто — сегодня
+	Date          string                 `protobuf:"bytes,4,opt,name=date,proto3" json:"date,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -480,13 +480,13 @@ func (x *CategoryReport) GetPercent() float64 {
 
 type ReportSummaryResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// суммы по категориям: {"еда": 1234.5, "транспорт": 300}
+	// суммы по категориям
 	Totals        map[string]float64 `protobuf:"bytes,1,rep,name=totals,proto3" json:"totals,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"fixed64,2,opt,name=value"`
 	From          string             `protobuf:"bytes,2,opt,name=from,proto3" json:"from,omitempty"`
 	To            string             `protobuf:"bytes,3,opt,name=to,proto3" json:"to,omitempty"`
 	Total         float64            `protobuf:"fixed64,4,opt,name=total,proto3" json:"total,omitempty"`
 	Categories    []*CategoryReport  `protobuf:"bytes,5,rep,name=categories,proto3" json:"categories,omitempty"`
-	FromCache     bool               `protobuf:"varint,6,opt,name=from_cache,json=fromCache,proto3" json:"from_cache,omitempty"` // отчёт взят из Redis
+	FromCache     bool               `protobuf:"varint,6,opt,name=from_cache,json=fromCache,proto3" json:"from_cache,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -566,7 +566,7 @@ func (x *ReportSummaryResponse) GetFromCache() bool {
 type ImportTransactionsRequest struct {
 	state         protoimpl.MessageState      `protogen:"open.v1"`
 	Transactions  []*CreateTransactionRequest `protobuf:"bytes,1,rep,name=transactions,proto3" json:"transactions,omitempty"`
-	Workers       int32                       `protobuf:"varint,2,opt,name=workers,proto3" json:"workers,omitempty"` // 0 — по умолчанию
+	Workers       int32                       `protobuf:"varint,2,opt,name=workers,proto3" json:"workers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -737,7 +737,7 @@ func (x *ImportTransactionsResponse) GetErrors() []*ImportError {
 
 type ExportTransactionsCSVRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"` // пусто — без ограничения
+	From          string                 `protobuf:"bytes,1,opt,name=from,proto3" json:"from,omitempty"`
 	To            string                 `protobuf:"bytes,2,opt,name=to,proto3" json:"to,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -790,7 +790,7 @@ func (x *ExportTransactionsCSVRequest) GetTo() string {
 type CSVFile struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
-	Rows          int32                  `protobuf:"varint,2,opt,name=rows,proto3" json:"rows,omitempty"` // строк данных без заголовка
+	Rows          int32                  `protobuf:"varint,2,opt,name=rows,proto3" json:"rows,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -841,7 +841,7 @@ func (x *CSVFile) GetRows() int32 {
 
 type ImportTransactionsCSVRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"` // содержимое CSV-файла
+	Data          []byte                 `protobuf:"bytes,1,opt,name=data,proto3" json:"data,omitempty"`
 	Workers       int32                  `protobuf:"varint,2,opt,name=workers,proto3" json:"workers,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

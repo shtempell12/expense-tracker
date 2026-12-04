@@ -1,4 +1,4 @@
-// Package db открывает подключение к PostgreSQL по настройкам из окружения.
+// Package db - подключение к postgres
 package db
 
 import (
@@ -12,8 +12,7 @@ import (
 	_ "github.com/jackc/pgx/v5/stdlib" // драйвер "pgx" для database/sql
 )
 
-// DSN берёт строку подключения из DATABASE_URL, а если её нет —
-// собирает из DB_HOST, DB_PORT, DB_USER, DB_PASS, DB_NAME.
+// DSN берет DATABASE_URL или собирает из DB_*
 func DSN() string {
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
 		return dsn

@@ -1,6 +1,4 @@
-// Package migrations — миграции Auth, вшиты в бинарь (auth migrate up).
-// Таблица версий своя (auth_goose_db_version), чтобы не мешать миграциям Ledger
-// в той же базе.
+// Package migrations - sql миграции auth, таблица версий своя чтобы не мешать ledger
 package migrations
 
 import "embed"

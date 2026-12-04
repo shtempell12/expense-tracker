@@ -1,8 +1,7 @@
-# Все цели читают переменные из .env (если он есть) и из окружения.
 -include .env
 export
 
-# protoc-gen-go, protoc-gen-go-grpc и goose ставятся через go install в GOPATH/bin
+# чтобы находились goose и плагины protoc
 export PATH := $(shell go env GOPATH)/bin:$(PATH)
 
 GOOSE      ?= goose
@@ -15,10 +14,10 @@ BIN        := bin
         compose-up compose-down compose-ps tunnel tunnel-ssh tunnel-url tunnel-down logs run-ledger run-auth run-gateway clean
 
 help:
-	@echo "make build          - собрать bin/gateway и bin/ledger"
+	@echo "make build          - собрать все сервисы"
 	@echo "make test           - go test ./... во всех модулях"
 	@echo "make cover          - cover.out и cover.html по всем сервисам"
-	@echo "make proto          - сгенерировать gRPC-код в ledger и gateway"
+	@echo "make proto          - сгенерировать код из proto"
 	@echo "make migrate-up     - поднять db в compose и применить миграции Goose"
 	@echo "make migrate-down   - откатить последнюю миграцию"
 	@echo "make compose-up     - поднять стенд (db, redis, migrate, ledger, auth, gateway)"
@@ -37,8 +36,7 @@ test:
 	cd auth && go test ./...
 	cd gateway && go test ./...
 
-# общий отчёт покрытия: cover.out (без сгенерированного gRPC-кода и main)
-# и cover.html; для тестов PostgreSQL задайте TEST_DATABASE_URL
+# покрытие без сгенерированного кода и main
 cover:
 	go test -race -coverprofile=cover.raw ./ledger/... ./auth/... ./gateway/...
 	grep -vE '/(ledger|auth)/v1/|/cmd/|expense-tracker/gateway/main.go' cover.raw > cover.out
@@ -60,14 +58,11 @@ proto:
 		--go-grpc_out=./gateway --go-grpc_opt=paths=source_relative \
 		proto/ledger/v1/ledger.proto proto/auth/v1/auth.proto
 
-# DATABASE_URL из .env должен смотреть на проброшенный порт базы,
-# например postgres://postgres:postgres@localhost:5432/cashapp?sslmode=disable
 migrate-up:
 	docker compose up -d --wait db
 	$(GOOSE) -dir $(MIGRATIONS) postgres "$(DATABASE_URL)" up
 	$(GOOSE) -dir $(AUTH_MIGRATIONS) -table $(AUTH_TABLE) postgres "$(DATABASE_URL)" up
 
-# откатывает последнюю миграцию Ledger; для Auth: make migrate-down-auth
 migrate-down:
 	$(GOOSE) -dir $(MIGRATIONS) postgres "$(DATABASE_URL)" down
 
@@ -84,7 +79,7 @@ compose-up:
 compose-down:
 	docker compose --profile public down
 
-# публичный адрес через Cloudflare Quick Tunnel (для Google Таблиц)
+# публичный адрес для google таблицы
 tunnel:
 	docker compose --profile public up -d tunnel
 	@echo "ждём адрес туннеля..."
@@ -93,9 +88,7 @@ tunnel:
 		if [ -n "$$url" ]; then echo "публичный адрес API: $$url"; exit 0; fi; sleep 1; \
 	done; echo "адрес не появился, смотрите: docker compose logs tunnel"; exit 1
 
-# запасной вариант, если Cloudflare недоступен (у некоторых провайдеров cloudflared режется):
-# туннель Pinggy по SSH через порт 443, без регистрации. Адрес https://xxxx.free.pinggy.net
-# появится в выводе. Бесплатный туннель живёт 60 минут; работает, пока команда запущена (Ctrl+C).
+# если cloudflare не работает
 tunnel-ssh:
 	ssh -p 443 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -R0:localhost:$${GATEWAY_PORT:-8080} a.pinggy.io
 
@@ -111,7 +104,7 @@ compose-ps:
 logs:
 	docker compose logs -f gateway ledger auth db
 
-# локальный запуск без docker (база и redis должны быть доступны)
+# запуск без docker
 run-ledger:
 	cd ledger && go run ./cmd/ledger
 

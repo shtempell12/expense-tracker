@@ -1,4 +1,4 @@
-// Package pg — реализация доменных репозиториев на PostgreSQL.
+// Package pg - запросы к postgres
 package pg
 
 import (

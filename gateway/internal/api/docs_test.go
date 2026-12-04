@@ -27,8 +27,7 @@ func TestDocsEndpoints(t *testing.T) {
 	}
 }
 
-// Спецификация должна совпадать с роутером: каждый маршрут описан,
-// лишних нет, все $ref ведут на существующие компоненты.
+// проверяем что swagger совпадает с роутером
 func TestOpenAPISpecMatchesRouter(t *testing.T) {
 	t.Parallel()
 	var spec struct {
@@ -74,7 +73,6 @@ func TestOpenAPISpecMatchesRouter(t *testing.T) {
 			if _, ok := op["responses"]; !ok {
 				t.Errorf("%s %s has no responses", m, path)
 			}
-			// маршрут действительно есть в роутере (не 404)
 			rec := doRequest(t, router, strings.ToUpper(m), path, "")
 			if rec.Code == http.StatusNotFound {
 				t.Errorf("%s %s documented but router returns 404", m, path)

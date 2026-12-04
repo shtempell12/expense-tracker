@@ -23,7 +23,7 @@ import (
 	ledgerv1 "github.com/shtempell12/expense-tracker/ledger/ledger/v1"
 )
 
-// startServer поднимает gRPC-сервер в памяти (bufconn) и возвращает клиента.
+// grpc сервер в памяти
 func startServer(t *testing.T, svc service.Service) ledgerv1.LedgerServiceClient {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
@@ -92,7 +92,7 @@ func TestTransactions(t *testing.T) {
 		t.Errorf("created = %v", tx)
 	}
 
-	// без даты — сегодня
+	// без даты - сегодня
 	tx, err = c.AddTransaction(ctx, &ledgerv1.CreateTransactionRequest{Amount: 1, Category: "кафе"})
 	if err != nil || tx.GetDate() != time.Now().Format(dateLayout) {
 		t.Errorf("no date: %v, %v", tx, err)
@@ -183,7 +183,7 @@ func TestImportTransactions(t *testing.T) {
 	}
 }
 
-// hangingImport — импорт ждёт отмены ctx и возвращает частичный результат.
+// импорт который висит до отмены
 type hangingImport struct {
 	service.Service
 }
@@ -238,7 +238,7 @@ func TestToStatus(t *testing.T) {
 			t.Errorf("toStatus(%v) = %s, want %s", tt.err, got, tt.want)
 		}
 	}
-	// внутренние подробности наружу не уходят
+	// внутренние ошибки наружу не показываем
 	if msg := status.Convert(toStatus("test", errors.New("password=secret"))).Message(); msg != "internal error" {
 		t.Errorf("internal message = %q", msg)
 	}

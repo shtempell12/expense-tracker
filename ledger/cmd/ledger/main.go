@@ -1,8 +1,4 @@
-// Ledger — gRPC-сервер бизнес-логики.
-//
-//	ledger                 запустить сервер (порт GRPC_PORT, по умолчанию 50051)
-//	ledger migrate up      применить миграции (также down, status)
-//	ledger healthcheck     проверить, что сервер отвечает (для docker healthcheck)
+// запуск: ledger, ledger migrate up|down|status, ledger healthcheck
 package main
 
 import (
@@ -116,8 +112,7 @@ func serve() error {
 	case <-ctx.Done():
 	}
 
-	// корректное завершение: перестаём быть ready, доделываем текущие
-	// вызовы, новые не принимаем
+	// даем доделать текущие вызовы
 	log.Println("ledger: shutting down")
 	hs.Shutdown()
 	done := make(chan struct{})
@@ -135,7 +130,7 @@ func serve() error {
 	return nil
 }
 
-// logUnary пишет в лог каждый gRPC-вызов: метод, код ответа, время.
+// лог каждого grpc вызова
 func logUnary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	start := time.Now()
 	resp, err := handler(ctx, req)

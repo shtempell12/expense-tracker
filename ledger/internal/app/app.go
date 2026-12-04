@@ -1,5 +1,4 @@
-// Package app — сборка Ledger: читает конфиг из окружения, открывает
-// подключения, создаёт репозитории и собирает сервис.
+// Package app собирает сервис из настроек
 package app
 
 import (
@@ -22,13 +21,10 @@ type Config struct {
 	DatabaseURL string
 	Redis       *redis.Options
 
-	// ReportDelay — искусственная задержка расчёта каждой категории в
-	// отчёте. Только для демонстрации heartbeat и таймаутов, по умолчанию 0.
+	// задержка для проверки таймаутов
 	ReportDelay time.Duration
 }
 
-// ConfigFromEnv: DATABASE_URL (или DB_*), REDIS_ADDR, REDIS_DB, REDIS_PASSWORD,
-// REPORT_SIMULATED_DELAY (например "500ms").
 func ConfigFromEnv() (Config, error) {
 	redisOpts, err := cache.Config()
 	if err != nil {
@@ -46,9 +42,7 @@ func ConfigFromEnv() (Config, error) {
 	return cfg, nil
 }
 
-// New подключается к PostgreSQL (обязательно) и Redis (если доступен)
-// и возвращает готовый сервис и функцию закрытия ресурсов.
-// Миграции здесь не запускаются — это отдельный шаг (goose up).
+// New подключается к postgres и redis, без redis работаем без кеша
 func New(ctx context.Context, cfg Config) (service.Service, func(), error) {
 	conn, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -87,8 +81,7 @@ func New(ctx context.Context, cfg Config) (service.Service, func(), error) {
 	return svc, closeAll, nil
 }
 
-// NewInMemory — сервис на репозиториях в памяти, без базы и кеша.
-// Удобно для тестов внешних слоёв.
+// NewInMemory нужен для тестов
 func NewInMemory() service.Service {
 	return service.New(memory.NewBudgetRepo(), memory.NewExpenseRepo(), nil)
 }

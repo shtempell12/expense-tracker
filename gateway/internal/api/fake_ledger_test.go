@@ -21,9 +21,7 @@ import (
 	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
-// fakeLedger — упрощённый Ledger для тестов Gateway: хранит всё в памяти
-// и повторяет основные правила (валидация, бюджет), чтобы проверить путь
-// HTTP → gRPC → HTTP целиком. Настоящая логика тестируется в самом Ledger.
+// fakeLedger - простой ledger в памяти для тестов
 type fakeLedger struct {
 	ledgerv1.UnimplementedLedgerServiceServer
 
@@ -31,10 +29,10 @@ type fakeLedger struct {
 	budgets map[string]float64
 	txs     []*ledgerv1.Transaction
 
-	err        error         // если задано — любой метод возвращает эту ошибку
+	err        error         // если задано - любой метод возвращает эту ошибку
 	delay      time.Duration // задержка каждого вызова (уважает ctx)
-	fromCache  bool          // что вернуть в from_cache отчёта
-	hangImport bool          // импорт ждёт дедлайна и отдаёт частичный результат
+	fromCache  bool          // что вернуть в from_cache отчета
+	hangImport bool          // импорт ждет дедлайна и отдает частичный результат
 	lastImport *ledgerv1.ImportTransactionsRequest
 	lastCSV    *ledgerv1.ImportTransactionsCSVRequest
 }
@@ -43,7 +41,6 @@ func newFakeLedger() *fakeLedger {
 	return &fakeLedger{budgets: map[string]float64{}}
 }
 
-// before — общая часть всех методов: задержка и подменённая ошибка.
 func (f *fakeLedger) before(ctx context.Context) error {
 	if f.delay > 0 {
 		select {
@@ -168,8 +165,7 @@ func (f *fakeLedger) ImportTransactions(ctx context.Context, req *ledgerv1.Impor
 	f.mu.Unlock()
 
 	if f.hangImport {
-		// как настоящий Ledger: обрываемся чуть раньше дедлайна клиента и
-		// кладём частичный результат в details
+		// отдаем частичный результат чуть раньше дедлайна
 		dl, _ := ctx.Deadline()
 		time.Sleep(time.Until(dl) - 30*time.Millisecond)
 		partial := &ledgerv1.ImportTransactionsResponse{Total: int32(len(req.GetTransactions())), Accepted: 1}
@@ -204,8 +200,6 @@ func (f *fakeLedger) txCount() int {
 	return len(f.txs)
 }
 
-// startFake поднимает fakeLedger на bufconn и возвращает настоящего
-// gRPC-клиента — Gateway работает с ним так же, как с Ledger в compose.
 func startFake(t *testing.T, f *fakeLedger) ledgerv1.LedgerServiceClient {
 	t.Helper()
 	return startWith(t, func(s *grpc.Server) { ledgerv1.RegisterLedgerServiceServer(s, f) })
@@ -216,7 +210,7 @@ func startWith(t *testing.T, register func(*grpc.Server)) ledgerv1.LedgerService
 	return ledgerv1.NewLedgerServiceClient(startConn(t, register))
 }
 
-// startConn поднимает gRPC-сервер на bufconn и возвращает соединение к нему.
+// grpc сервер в памяти
 func startConn(t *testing.T, register func(*grpc.Server)) *grpc.ClientConn {
 	t.Helper()
 	lis := bufconn.Listen(1 << 20)
@@ -257,7 +251,6 @@ func (f *fakeLedger) ExportTransactionsCSV(ctx context.Context, req *ledgerv1.Ex
 	return &ledgerv1.CSVFile{Data: []byte(b.String()), Rows: int32(n)}, nil
 }
 
-// ImportTransactionsCSV: упрощённо — строки "date,category,amount".
 func (f *fakeLedger) ImportTransactionsCSV(ctx context.Context, req *ledgerv1.ImportTransactionsCSVRequest) (*ledgerv1.ImportTransactionsResponse, error) {
 	if f.hangImport {
 		dl, _ := ctx.Deadline()

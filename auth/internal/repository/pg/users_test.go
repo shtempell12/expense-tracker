@@ -14,7 +14,7 @@ import (
 	"github.com/shtempell12/expense-tracker/auth/migrations"
 )
 
-// Интеграционный тест: нужен TEST_DATABASE_URL (таблица users будет очищена).
+// нужен TEST_DATABASE_URL, таблица очищается
 func TestUserRepo(t *testing.T) {
 	dsn := os.Getenv("TEST_DATABASE_URL")
 	if dsn == "" {

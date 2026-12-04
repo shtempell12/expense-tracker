@@ -1,10 +1,5 @@
 # syntax=docker/dockerfile:1
 
-# docker build -t expense-ledger ./ledger
-#   /app/ledger                 gRPC-сервер на :50051 (GRPC_PORT)
-#   /app/ledger migrate up      миграции Goose (вшиты в бинарь)
-#   /app/ledger healthcheck     проверка для docker healthcheck
-
 FROM golang:1.26-alpine AS builder
 WORKDIR /src
 COPY go.mod go.sum ./

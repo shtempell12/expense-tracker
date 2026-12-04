@@ -1,5 +1,4 @@
-// Package docs — OpenAPI-спецификация Gateway и страница Swagger UI.
-// Спецификация вшита в бинарь: GET /docs/openapi.yaml, UI — GET /docs.
+// Package docs отдает swagger
 package docs
 
 import (
@@ -10,7 +9,6 @@ import (
 //go:embed openapi.yaml
 var spec []byte
 
-// Swagger UI грузится с CDN, сама спецификация — с этого же сервера.
 const page = `<!doctype html>
 <html lang="ru">
 <head>

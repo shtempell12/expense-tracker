@@ -1,10 +1,4 @@
-// Auth — gRPC-сервис регистрации и логина, выдаёт JWT.
-//
-//	auth                 запустить сервер (GRPC_PORT, по умолчанию 50052)
-//	auth migrate up      миграции (также down, status)
-//	auth healthcheck     проверка для docker healthcheck
-//
-// Переменные: DATABASE_URL, JWT_SECRET (не короче 32 символов), JWT_TTL (24h).
+// запуск: auth, auth migrate up|down|status, auth healthcheck
 package main
 
 import (
@@ -107,7 +101,7 @@ func serve() error {
 
 	svc, err := service.New(pg.NewUserRepo(conn), os.Getenv("JWT_SECRET"), ttl)
 	if err != nil {
-		return err // секрет не задан или слишком короткий — не стартуем
+		return err // секрет не задан или слишком короткий - не стартуем
 	}
 
 	addr := "0.0.0.0:" + grpcPort()

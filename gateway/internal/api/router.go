@@ -10,7 +10,6 @@ import (
 	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
-// TokenVerifier проверяет JWT (реализация — auth.Verifier).
 type TokenVerifier interface {
 	Verify(token string) (auth.Claims, error)
 }
@@ -18,19 +17,13 @@ type TokenVerifier interface {
 type Config struct {
 	Ledger ledgerv1.LedgerServiceClient
 	Auth   authv1.AuthServiceClient
-	// Tokens — проверка JWT. nil — все защищённые эндпоинты отвечают 401.
 	Tokens TokenVerifier
-	// Ready — проверка для /ready (nil — всегда готов).
-	Ready ReadyFunc
-	// Timeout — таймаут на каждый API-запрос (0 — DefaultRequestTimeout).
+	Ready  ReadyFunc
+	// 0 - значение по умолчанию
 	Timeout time.Duration
 }
 
-// NewRouter собирает маршруты:
-//
-//	/ping, /ready, /docs                  — без авторизации
-//	/api/auth/register, /api/auth/login   — без авторизации
-//	/api/...                              — только с Authorization: Bearer <JWT>
+// NewRouter собирает все маршруты, токен нужен везде кроме /ping, /ready, /docs и /api/auth
 func NewRouter(cfg Config) http.Handler {
 	timeout := cfg.Timeout
 	if timeout <= 0 {

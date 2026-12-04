@@ -15,7 +15,6 @@ import (
 	authv1 "github.com/shtempell12/expense-tracker/gateway/auth/v1"
 )
 
-// fakeAuth — сервис Auth в памяти.
 type fakeAuth struct {
 	authv1.UnimplementedAuthServiceServer
 	users map[string]string
@@ -55,7 +54,7 @@ func TestAuthEndpoints(t *testing.T) {
 	router := authRouter(t)
 	creds := `{"email":"user@example.com","password":"secret123"}`
 
-	// без токена — это публичные эндпоинты
+	// тут токен не нужен
 	rec := doRequestAuth(t, router, http.MethodPost, "/api/auth/register", creds, "")
 	checkResponse(t, rec, http.StatusCreated)
 	if u := decode[UserResponse](t, rec); u.ID != 1 || u.Email != "user@example.com" {
@@ -93,7 +92,7 @@ func TestAuthEndpoints(t *testing.T) {
 	})
 }
 
-// Все прикладные эндпоинты без валидного токена отвечают 401.
+// без токена везде 401
 func TestProtectedEndpoints(t *testing.T) {
 	t.Parallel()
 	router, svc := newTestRouter(t)
@@ -158,7 +157,6 @@ func TestRequireAuth(t *testing.T) {
 		t.Errorf("status = %d, email = %q", rec.Code, gotEmail)
 	}
 
-	// без верификатора — закрыто для всех
 	rec = httptest.NewRecorder()
 	RequireAuth(nil)(next).ServeHTTP(rec, req)
 	if rec.Code != http.StatusUnauthorized {

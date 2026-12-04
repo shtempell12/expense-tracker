@@ -1,6 +1,3 @@
-# Стенд: db + redis + migrate + ledger (gRPC) + auth (gRPC, JWT) + gateway (HTTP).
-# Переменные берутся из .env рядом с этим файлом (см. .env.example).
-
 x-db-url: &db-url postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-cashapp}?sslmode=disable
 
 services:
@@ -11,7 +8,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
       POSTGRES_DB: ${POSTGRES_DB:-cashapp}
     ports:
-      - "${DB_HOST_PORT:-5432}:5432" # для goose с хоста (make migrate-up)
+      - "${DB_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -30,7 +27,7 @@ services:
       retries: 10
     restart: unless-stopped
 
-  # одноразовый сервис: применяет миграции и завершается
+  # применяет миграции и завершается
   migrate:
     build: ./ledger
     image: expense-tracker-ledger:local
@@ -52,7 +49,7 @@ services:
       REPORT_SIMULATED_DELAY: ${REPORT_SIMULATED_DELAY:-}
       BUDGETS_FILE: ${BUDGETS_FILE:-}
     expose:
-      - "${GRPC_PORT:-50051}" # только внутри сети compose
+      - "${GRPC_PORT:-50051}"
     depends_on:
       db:
         condition: service_healthy
@@ -68,7 +65,6 @@ services:
     stop_grace_period: 15s
     restart: unless-stopped
 
-  # миграции Auth (таблица users, своя таблица версий goose)
   auth-migrate:
     build: ./auth
     image: expense-tracker-auth:local
@@ -129,9 +125,7 @@ services:
     stop_grace_period: 15s
     restart: unless-stopped
 
-  # Публичный адрес для Google Таблиц (Apps Script ходит с серверов Google).
-  # Запускается отдельно: make tunnel (или docker compose --profile public up -d tunnel),
-  # адрес вида https://xxxx.trycloudflare.com — make tunnel-url.
+  # публичный адрес для google таблицы, запуск: make tunnel
   tunnel:
     image: cloudflare/cloudflared:2025.11.1
     command: ["tunnel", "--no-autoupdate", "--url", "http://gateway:8080"]

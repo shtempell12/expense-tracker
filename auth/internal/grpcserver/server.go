@@ -1,4 +1,4 @@
-// Package grpcserver — gRPC-обёртка над сервисом Auth.
+// Package grpcserver - grpc сервер auth
 package grpcserver
 
 import (
@@ -44,8 +44,7 @@ func (s *Server) Login(ctx context.Context, req *authv1.LoginRequest) (*authv1.L
 	}, nil
 }
 
-// toStatus: неверные данные → InvalidArgument, email занят → AlreadyExists,
-// неверный логин/пароль → Unauthenticated, остальное → Internal.
+// перевод ошибок в коды grpc
 func toStatus(op string, err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

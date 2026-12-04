@@ -39,12 +39,8 @@ type LedgerServiceClient interface {
 	SetBudget(ctx context.Context, in *CreateBudgetRequest, opts ...grpc.CallOption) (*Budget, error)
 	ListBudgets(ctx context.Context, in *emptypb.Empty, opts ...grpc.CallOption) (*ListBudgetsResponse, error)
 	GetReportSummary(ctx context.Context, in *ReportSummaryRequest, opts ...grpc.CallOption) (*ReportSummaryResponse, error)
-	// пакетный импорт (POST /api/transactions/bulk). При таймауте возвращает
-	// DeadlineExceeded, в details — ImportTransactionsResponse с тем, что успели.
 	ImportTransactions(ctx context.Context, in *ImportTransactionsRequest, opts ...grpc.CallOption) (*ImportTransactionsResponse, error)
-	// выгрузка транзакций в CSV (GET /api/transactions/export.csv)
 	ExportTransactionsCSV(ctx context.Context, in *ExportTransactionsCSVRequest, opts ...grpc.CallOption) (*CSVFile, error)
-	// загрузка CSV (POST /api/transactions/import.csv); индексы ошибок — номера строк файла
 	ImportTransactionsCSV(ctx context.Context, in *ImportTransactionsCSVRequest, opts ...grpc.CallOption) (*ImportTransactionsResponse, error)
 }
 
@@ -145,12 +141,8 @@ type LedgerServiceServer interface {
 	SetBudget(context.Context, *CreateBudgetRequest) (*Budget, error)
 	ListBudgets(context.Context, *emptypb.Empty) (*ListBudgetsResponse, error)
 	GetReportSummary(context.Context, *ReportSummaryRequest) (*ReportSummaryResponse, error)
-	// пакетный импорт (POST /api/transactions/bulk). При таймауте возвращает
-	// DeadlineExceeded, в details — ImportTransactionsResponse с тем, что успели.
 	ImportTransactions(context.Context, *ImportTransactionsRequest) (*ImportTransactionsResponse, error)
-	// выгрузка транзакций в CSV (GET /api/transactions/export.csv)
 	ExportTransactionsCSV(context.Context, *ExportTransactionsCSVRequest) (*CSVFile, error)
-	// загрузка CSV (POST /api/transactions/import.csv); индексы ошибок — номера строк файла
 	ImportTransactionsCSV(context.Context, *ImportTransactionsCSVRequest) (*ImportTransactionsResponse, error)
 	mustEmbedUnimplementedLedgerServiceServer()
 }

@@ -1,4 +1,4 @@
-// Package service — регистрация, логин и выпуск JWT.
+// Package service - регистрация и логин
 package service
 
 import (
@@ -21,7 +21,6 @@ const (
 	TokenTypeAuth = "Bearer"
 )
 
-// Claims — содержимое токена: sub = id пользователя, email — для логов.
 type Claims struct {
 	Email string `json:"email"`
 	jwt.RegisteredClaims
@@ -40,12 +39,12 @@ type Service struct {
 	cost   int
 	now    func() time.Time
 
-	dummyHash []byte // чтобы логин несуществующего пользователя шёл так же долго
+	dummyHash []byte // чтобы логин несуществующего пользователя шел так же долго
 }
 
 type Option func(*Service)
 
-// WithBcryptCost — для тестов (bcrypt.MinCost), по умолчанию bcrypt.DefaultCost.
+// WithBcryptCost для тестов, чтобы быстрее
 func WithBcryptCost(cost int) Option { return func(s *Service) { s.cost = cost } }
 
 func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
@@ -87,8 +86,7 @@ func (s *Service) Register(ctx context.Context, email, password string) (domain.
 	return u, nil
 }
 
-// Login проверяет пароль и выдаёт токен. Неверный email и неверный пароль
-// неразличимы снаружи: одна ошибка и примерно одно время ответа.
+// Login не говорит что именно неверно, email или пароль
 func (s *Service) Login(ctx context.Context, email, password string) (Token, error) {
 	u, ok, err := s.users.GetByEmail(ctx, domain.NormalizeEmail(email))
 	if err != nil {

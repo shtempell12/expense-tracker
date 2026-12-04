@@ -17,8 +17,7 @@ import (
 
 const maxCSVBody = 8 << 20 // 8 МБ
 
-// ExportCSV — GET /api/transactions/export.csv?from=YYYY-MM-DD&to=YYYY-MM-DD.
-// from и to необязательные. Отдаёт файл text/csv.
+// ExportCSV отдает транзакции файлом, from и to необязательные
 func (h *Handlers) ExportCSV(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	file, err := h.ledger.ExportTransactionsCSV(r.Context(), &ledgerv1.ExportTransactionsCSVRequest{
@@ -68,10 +67,7 @@ func newCSVImportResponse(r *ledgerv1.ImportTransactionsResponse) CSVImportRespo
 	return resp
 }
 
-// ImportCSV — POST /api/transactions/import.csv?workers=N.
-// Файл можно прислать телом запроса (Content-Type: text/csv) или формой
-// multipart/form-data в поле "file". Ответ — сводка, в ошибках номер строки
-// файла (заголовок — строка 1).
+// ImportCSV принимает файл в теле запроса или в форме (поле file)
 func (h *Handlers) ImportCSV(w http.ResponseWriter, r *http.Request) {
 	workers, err := parseWorkers(r.URL.Query().Get("workers"))
 	if err != nil {

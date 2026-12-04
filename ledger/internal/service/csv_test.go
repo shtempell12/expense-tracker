@@ -142,7 +142,7 @@ func TestExportTransactionsCSV(t *testing.T) {
 		t.Errorf("n = %d, csv =\n%s\nwant\n%s", n, buf.String(), want)
 	}
 
-	// экспорт без периода → все 3, и его можно загрузить обратно
+	// выгрузка должна загружаться обратно
 	buf.Reset()
 	if n, _ := svc.ExportTransactionsCSV(ctx, "", "", &buf); n != 3 {
 		t.Errorf("all: n = %d, want 3", n)

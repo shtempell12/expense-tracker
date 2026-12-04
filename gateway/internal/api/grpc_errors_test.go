@@ -15,8 +15,7 @@ import (
 	ledgerv1 "github.com/shtempell12/expense-tracker/gateway/ledger/v1"
 )
 
-// Ошибки Ledger (коды gRPC) должны превращаться в правильные HTTP-статусы
-// на всех эндпоинтах.
+// коды grpc должны правильно переводиться в http
 func TestGRPCErrorMapping(t *testing.T) {
 	t.Parallel()
 	codesToHTTP := []struct {
@@ -97,8 +96,7 @@ func TestReportCacheHeader(t *testing.T) {
 	}
 }
 
-// deadlineSpy запоминает, сколько времени оставалось до дедлайна на
-// стороне Ledger.
+// запоминает сколько осталось до дедлайна
 type deadlineSpy struct {
 	ledgerv1.UnimplementedLedgerServiceServer
 	got chan time.Duration

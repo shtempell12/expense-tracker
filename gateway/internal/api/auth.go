@@ -14,14 +14,13 @@ type ctxKey int
 
 const claimsKey ctxKey = 1
 
-// ClaimsFrom — данные пользователя из проверенного токена.
+// ClaimsFrom достает данные юзера из контекста
 func ClaimsFrom(ctx context.Context) (auth.Claims, bool) {
 	c, ok := ctx.Value(claimsKey).(auth.Claims)
 	return c, ok
 }
 
-// RequireAuth пропускает запрос только с валидным заголовком
-// Authorization: Bearer <JWT>, иначе 401.
+// RequireAuth проверяет токен, без него 401
 func RequireAuth(v TokenVerifier) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -82,7 +81,6 @@ type TokenResponse struct {
 	ExpiresIn   int64  `json:"expires_in"`
 }
 
-// Register — POST /api/auth/register {"email","password"} → 201.
 func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 	var req CredentialsRequest
 	if err := decodeJSON(r, &req); err != nil {
@@ -97,7 +95,6 @@ func (h *AuthHandlers) Register(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, UserResponse{ID: u.GetId(), Email: u.GetEmail()})
 }
 
-// Login — POST /api/auth/login {"email","password"} → 200 с токеном.
 func (h *AuthHandlers) Login(w http.ResponseWriter, r *http.Request) {
 	var req CredentialsRequest
 	if err := decodeJSON(r, &req); err != nil {

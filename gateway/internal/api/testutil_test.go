@@ -22,7 +22,6 @@ func testVerifier(t *testing.T) *auth.Verifier {
 	return v
 }
 
-// testToken — токен, как его выдал бы сервис Auth.
 func testToken(t *testing.T) string {
 	t.Helper()
 	return signToken(t, testSecret, time.Now().Add(time.Hour))
@@ -39,7 +38,6 @@ func signToken(t *testing.T, secret string, exp time.Time) string {
 	return s
 }
 
-// testRouter — роутер с проверкой токенов тестовым секретом.
 func testRouter(t *testing.T, client ledgerv1.LedgerServiceClient, ready ReadyFunc, timeout time.Duration) http.Handler {
 	t.Helper()
 	return NewRouter(Config{Ledger: client, Tokens: testVerifier(t), Ready: ready, Timeout: timeout})

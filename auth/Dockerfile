@@ -1,10 +1,5 @@
 # syntax=docker/dockerfile:1
 
-# docker build -t expense-auth ./auth
-#   /app/auth                 gRPC-сервер на :50052 (GRPC_PORT), нужны DATABASE_URL и JWT_SECRET
-#   /app/auth migrate up      миграции Goose (вшиты в бинарь)
-#   /app/auth healthcheck     проверка для docker healthcheck
-
 FROM golang:1.26-alpine AS builder
 WORKDIR /src
 COPY go.mod go.sum ./

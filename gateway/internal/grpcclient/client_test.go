@@ -36,7 +36,6 @@ func TestReady(t *testing.T) {
 	}
 	c.WaitReady(ctx, time.Second)
 
-	// сервер останавливается — health отвечает NOT_SERVING
 	hs.Shutdown()
 	if err := c.Ready(ctx); err == nil {
 		t.Error("Ready = nil after shutdown, want error")

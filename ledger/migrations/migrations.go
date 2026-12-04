@@ -1,5 +1,4 @@
-// Package migrations — SQL-миграции Goose, вшитые в бинарь ledger
-// (команда `ledger migrate up`, сервис migrate в docker-compose).
+// Package migrations - sql миграции
 package migrations
 
 import "embed"

@@ -21,12 +21,10 @@ message LoginRequest {
 
 message LoginResponse {
   string access_token = 1;
-  string token_type = 2;  // "Bearer"
-  int64 expires_in = 3;   // секунды
+  string token_type = 2;
+  int64 expires_in = 3; // секунды
 }
 
-// AuthService — регистрация и логин. Токен — JWT (HS256), его проверяет
-// Gateway тем же секретом JWT_SECRET.
 service AuthService {
   rpc Register(RegisterRequest) returns (User);
   rpc Login(LoginRequest) returns (LoginResponse);

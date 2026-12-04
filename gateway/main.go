@@ -26,7 +26,6 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// секрет обязателен: без него gateway не запустится
 	verifier, err := auth.NewVerifier(os.Getenv("JWT_SECRET"))
 	if err != nil {
 		log.Fatalf("gateway: %v", err)
@@ -56,7 +55,7 @@ func main() {
 	}
 	log.Printf("gateway: request timeout %s", timeout)
 
-	// во время остановки /ready сразу отвечает 503
+	// при остановке /ready отвечает 503
 	var shuttingDown atomic.Bool
 	ready := func(ctx context.Context) error {
 		if shuttingDown.Load() {
@@ -94,8 +93,7 @@ func main() {
 	case <-ctx.Done():
 	}
 
-	// корректное завершение: новые соединения не принимаем, текущие
-	// запросы доделываем, потом закрываем gRPC-соединение (defer)
+	// даем доделать текущие запросы
 	log.Println("gateway: shutting down")
 	shuttingDown.Store(true)
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)

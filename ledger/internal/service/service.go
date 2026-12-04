@@ -1,5 +1,4 @@
-// Package service — бизнес-логика Ledger. С данными работает только
-// через доменные интерфейсы репозиториев.
+// Package service - бизнес-логика
 package service
 
 import (
@@ -14,7 +13,6 @@ import (
 	"github.com/shtempell12/expense-tracker/ledger/internal/domain"
 )
 
-// Service — то, чем пользуются внешние слои (Gateway).
 type Service interface {
 	SetBudget(ctx context.Context, b domain.Budget) (domain.Budget, error)
 	ListBudgets(ctx context.Context) ([]domain.Budget, error)
@@ -23,14 +21,11 @@ type Service interface {
 	GetReportSummary(ctx context.Context, from, to string) (domain.ReportSummary, error)
 	ImportTransactions(ctx context.Context, txs []domain.Transaction, workers int) (domain.ImportSummary, error)
 
-	// ExportTransactionsCSV пишет транзакции за период в CSV (пустые from/to — без ограничения).
 	ExportTransactionsCSV(ctx context.Context, from, to string, w io.Writer) (int, error)
-	// ImportTransactionsCSV разбирает CSV и импортирует строки через worker-pool.
-	// Индексы ошибок в сводке — номера строк файла (заголовок — строка 1).
+	// в ошибках номера строк файла
 	ImportTransactionsCSV(ctx context.Context, r io.Reader, workers int) (domain.ImportSummary, error)
 }
 
-// Cache — key-value кеш с TTL (реализация — Redis в internal/cache).
 type Cache interface {
 	Get(ctx context.Context, key string) ([]byte, bool, error)
 	Set(ctx context.Context, key string, val []byte, ttl time.Duration) error
@@ -51,21 +46,19 @@ const (
 type ledgerService struct {
 	budgets  domain.BudgetRepository
 	expenses domain.ExpenseRepository
-	cache    Cache // может быть nil — тогда без кеша
+	cache    Cache // может быть nil - тогда без кеша
 
-	heartbeat     time.Duration                 // как часто писать в лог во время расчёта отчёта
+	heartbeat     time.Duration                 // как часто писать в лог во время расчета отчета
 	categoryDelay time.Duration                 // искусственная задержка на категорию (для демо таймаутов)
 	logf          func(format string, a ...any) // куда писать лог
 
-	// locks — мьютекс на категорию: проверка бюджета и вставка должны
-	// идти атомарно, иначе параллельные запросы вместе превысят лимит.
+	// мьютекс на категорию, чтобы параллельные запросы не превысили бюджет
 	locksMu sync.Mutex
 	locks   map[string]*sync.Mutex
 }
 
 type Option func(*ledgerService)
 
-// WithHeartbeat задаёт интервал heartbeat-лога при расчёте отчёта.
 func WithHeartbeat(d time.Duration) Option {
 	return func(s *ledgerService) {
 		if d > 0 {
@@ -74,8 +67,7 @@ func WithHeartbeat(d time.Duration) Option {
 	}
 }
 
-// WithCategoryDelay добавляет задержку в расчёт каждой категории.
-// Нужна только чтобы показать heartbeat и обрыв по таймауту.
+// WithCategoryDelay нужен чтобы проверить таймауты
 func WithCategoryDelay(d time.Duration) Option {
 	return func(s *ledgerService) { s.categoryDelay = d }
 }
@@ -84,7 +76,6 @@ func WithLogger(logf func(format string, a ...any)) Option {
 	return func(s *ledgerService) { s.logf = logf }
 }
 
-// New собирает сервис из репозиториев. cache можно передать nil.
 func New(budgets domain.BudgetRepository, expenses domain.ExpenseRepository, cache Cache, opts ...Option) Service {
 	s := &ledgerService{
 		budgets:   budgets,
@@ -129,20 +120,17 @@ func (s *ledgerService) ListBudgets(ctx context.Context) ([]domain.Budget, error
 	return list, nil
 }
 
-// AddTransaction: валидация, затем правило бюджета — сумма трат категории
-// вместе с новой транзакцией не должна превышать лимит.
+// AddTransaction проверяет данные и бюджет, потом сохраняет
 func (s *ledgerService) AddTransaction(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
 	created, err := s.addTransaction(ctx, tx)
 	if err != nil {
 		return domain.Transaction{}, err
 	}
-	// новая трата меняет отчёты — сбрасываем их кеш
+	// отчеты поменялись, чистим кеш
 	s.invalidatePrefix(context.WithoutCancel(ctx), reportPrefix)
 	return created, nil
 }
 
-// addTransaction — общая часть для одиночного и пакетного добавления,
-// без сброса кеша.
 func (s *ledgerService) addTransaction(ctx context.Context, tx domain.Transaction) (domain.Transaction, error) {
 	if err := tx.Validate(); err != nil {
 		return domain.Transaction{}, err
@@ -166,9 +154,8 @@ func (s *ledgerService) addTransaction(ctx context.Context, tx domain.Transactio
 		}
 	}
 
-	// Новую запись после отмены не начинаем. А начатый INSERT доводим до
-	// конца: иначе при отмене посреди запроса строка может сохраниться в
-	// базе, а вызывающий получит ошибку и не учтёт её в сводке.
+	// начатую вставку доводим до конца даже при отмене,
+	// иначе строка в базе может быть, а в итоге импорта нет
 	if err := ctx.Err(); err != nil {
 		return domain.Transaction{}, err
 	}
@@ -204,7 +191,7 @@ func (s *ledgerService) ListTransactions(ctx context.Context) ([]domain.Transact
 	return list, nil
 }
 
-// LoadBudgets читает JSON-массив бюджетов и сохраняет каждый через SetBudget.
+// LoadBudgets читает бюджеты из json
 func LoadBudgets(ctx context.Context, s Service, r io.Reader) error {
 	var list []domain.Budget
 	if err := json.NewDecoder(r).Decode(&list); err != nil {
@@ -218,7 +205,7 @@ func LoadBudgets(ctx context.Context, s Service, r io.Reader) error {
 	return nil
 }
 
-// --- кеш: ошибки кеша не ломают запрос, просто идём в базу ---
+// если кеш не работает, просто идем в базу
 
 func (s *ledgerService) cacheGet(ctx context.Context, key string, dst any) bool {
 	if s.cache == nil {

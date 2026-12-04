@@ -1,13 +1,9 @@
 # syntax=docker/dockerfile:1
 
-# docker build -t expense-gateway ./gateway
-# Gateway ходит в Ledger по gRPC и от модуля ledger не зависит:
-# сгенерированный код лежит в gateway/ledger/v1.
-
 FROM golang:1.26-alpine AS builder
 WORKDIR /src
 
-# сначала только go.mod/go.sum, чтобы кэшировать скачивание зависимостей
+# зависимости отдельно, чтобы работал кеш
 COPY go.mod go.sum ./
 RUN go mod download
 

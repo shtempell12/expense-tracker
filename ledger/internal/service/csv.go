@@ -21,12 +21,8 @@ const (
 	csvDateLayot = "2006-01-02"
 )
 
-// CSVHeader — колонки экспорта. Файл экспорта можно загрузить обратно
-// импортом (id при импорте игнорируется).
 var CSVHeader = []string{"id", "date", "category", "amount", "description"}
 
-// ExportTransactionsCSV пишет транзакции в CSV по возрастанию даты.
-// Возвращает число строк данных.
 func (s *ledgerService) ExportTransactionsCSV(ctx context.Context, from, to string, w io.Writer) (int, error) {
 	var fromT, toT time.Time
 	var err error
@@ -94,7 +90,7 @@ func (s *ledgerService) ImportTransactionsCSV(ctx context.Context, r io.Reader, 
 	}
 	sum, err := s.ImportTransactions(ctx, txs, workers)
 
-	// индексы ошибок импорта → номера строк файла
+	// вместо индексов ставим номера строк файла
 	errs := make([]domain.ImportError, 0, len(parseErrs)+len(sum.Errors))
 	errs = append(errs, parseErrs...)
 	for _, e := range sum.Errors {
@@ -111,13 +107,12 @@ func (s *ledgerService) ImportTransactionsCSV(ctx context.Context, r io.Reader, 
 	return out, err
 }
 
-// CSVRow — разобранная строка файла.
 type CSVRow struct {
-	Line int // номер строки в файле, заголовок — 1
+	Line int // номер строки в файле, заголовок - 1
 	Tx   domain.Transaction
 }
 
-// колонки и их названия в заголовке (регистр не важен)
+// названия колонок, можно и на русском
 var csvColumns = map[string][]string{
 	"date":        {"date", "дата"},
 	"category":    {"category", "категория"},
@@ -125,14 +120,7 @@ var csvColumns = map[string][]string{
 	"description": {"description", "описание", "комментарий"},
 }
 
-// ParseTransactionsCSV разбирает CSV с заголовком. Обязательные колонки:
-// date, category, amount; необязательная — description (порядок любой,
-// можно по-русски: дата, категория, сумма, описание). Разделитель — запятая,
-// точка с запятой или табуляция (определяется по заголовку). Даты —
-// YYYY-MM-DD или DD.MM.YYYY, сумма может быть с запятой: 1234,50.
-//
-// Ошибка всего файла (нет заголовка, нет колонок, слишком много строк) —
-// ErrInvalidCSV. Ошибки отдельных строк возвращаются списком, Index = номер строки.
+// ParseTransactionsCSV читает файл, ошибки в строках собирает в список
 func ParseTransactionsCSV(r io.Reader) ([]CSVRow, []domain.ImportError, error) {
 	br := bufio.NewReader(r)
 	first, err := br.Peek(4096)
@@ -151,7 +139,7 @@ func ParseTransactionsCSV(r io.Reader) ([]CSVRow, []domain.ImportError, error) {
 	cr.Comma = detectDelimiter(first)
 	cr.FieldsPerRecord = -1 // число колонок проверяем сами, чтобы ошибка была на строку
 	cr.TrimLeadingSpace = true
-	cr.LazyQuotes = true // банковские выгрузки бывают с «кривыми» кавычками
+	cr.LazyQuotes = true // банковские выгрузки бывают с кривыми кавычками
 
 	header, err := cr.Read()
 	if err != nil {

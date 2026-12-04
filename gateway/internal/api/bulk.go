@@ -18,9 +18,7 @@ const (
 	maxBulkWorkers = 32      // как MaxImportWorkers в Ledger
 )
 
-// BulkCreateTransactions — POST /api/transactions/bulk?workers=N.
-// Тело — JSON-массив транзакций в том же формате, что и POST /api/transactions.
-// Возвращает 200 со сводкой, даже если часть элементов отклонена.
+// BulkCreateTransactions принимает массив транзакций, плохие попадают в errors
 func (h *Handlers) BulkCreateTransactions(w http.ResponseWriter, r *http.Request) {
 	workers, err := parseWorkers(r.URL.Query().Get("workers"))
 	if err != nil {
@@ -55,7 +53,7 @@ func (h *Handlers) BulkCreateTransactions(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		st := status.Convert(err)
 		if st.Code() == codes.DeadlineExceeded || st.Code() == codes.Canceled {
-			// Ledger кладёт то, что успел импортировать, в details статуса
+			// то что успели сохранить до таймаута
 			partial := BulkImportResponse{Total: len(reqs), Errors: []BulkErrorResponse{}}
 			for _, d := range st.Details() {
 				if p, ok := d.(*ledgerv1.ImportTransactionsResponse); ok {
@@ -73,7 +71,7 @@ func (h *Handlers) BulkCreateTransactions(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, NewBulkImportResponse(out))
 }
 
-// parseWorkers: пусто — 0 (Ledger возьмёт значение по умолчанию).
+// если workers не указан, возвращаем 0 и ledger берет свое значение
 func parseWorkers(v string) (int, error) {
 	if v == "" {
 		return 0, nil

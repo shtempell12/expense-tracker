@@ -42,7 +42,7 @@ func TestReportSummaryWithinTimeout(t *testing.T) {
 	}
 }
 
-// Дедлайн из Timeout middleware должен дойти до Ledger через gRPC.
+// таймаут должен доходить до ledger
 func TestDeadlinePropagatesToLedger(t *testing.T) {
 	t.Parallel()
 	got := make(chan time.Duration, 1)
@@ -60,7 +60,6 @@ func TestTimeoutMiddleware(t *testing.T) {
 
 	t.Run("handler ignores response after deadline", func(t *testing.T) {
 		t.Parallel()
-		// обработчик ничего не пишет, просто ждёт отмены
 		h := Timeout(30 * time.Millisecond)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			<-r.Context().Done()
 		}))

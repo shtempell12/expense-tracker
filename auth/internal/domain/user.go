@@ -1,4 +1,4 @@
-// Package domain — пользователь и правила для него.
+// Package domain - пользователь
 package domain
 
 import (
@@ -24,12 +24,10 @@ type User struct {
 	CreatedAt    time.Time
 }
 
-// NormalizeEmail приводит email к виду, в котором он хранится.
 func NormalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-// ValidateCredentials — проверка email и пароля при регистрации.
 func ValidateCredentials(email, password string) error {
 	if email == "" || len(email) > 254 {
 		return fmt.Errorf("%w: %q", ErrInvalidEmail, email)
@@ -46,8 +44,8 @@ func ValidateCredentials(email, password string) error {
 }
 
 type UserRepository interface {
-	// Create сохраняет пользователя и возвращает id; ErrUserExists, если email занят.
+	// ErrUserExists если email занят
 	Create(ctx context.Context, u User) (int, error)
-	// GetByEmail возвращает пользователя; ok = false, если не найден.
+	// false если не найден
 	GetByEmail(ctx context.Context, email string) (User, bool, error)
 }

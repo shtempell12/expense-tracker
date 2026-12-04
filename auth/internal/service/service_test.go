@@ -62,7 +62,6 @@ func TestRegisterAndLogin(t *testing.T) {
 		t.Errorf("token = %+v", tok)
 	}
 
-	// токен подписан HS256 нашим секретом, внутри sub, email, iss, exp
 	var claims Claims
 	_, err = jwt.ParseWithClaims(tok.AccessToken, &claims, func(*jwt.Token) (any, error) { return []byte(testSecret), nil },
 		jwt.WithValidMethods([]string{"HS256"}), jwt.WithTimeFunc(func() time.Time { return now }))
@@ -74,7 +73,7 @@ func TestRegisterAndLogin(t *testing.T) {
 		t.Errorf("claims = %+v", claims)
 	}
 
-	// чужим секретом не проверяется
+	// с другим секретом не проходит
 	if _, err := jwt.Parse(tok.AccessToken, func(*jwt.Token) (any, error) { return []byte("wrong-secret-wrong-secret-wrong-secret"), nil }); err == nil {
 		t.Error("token verified with wrong secret")
 	}

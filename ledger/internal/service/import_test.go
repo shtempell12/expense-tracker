@@ -95,9 +95,7 @@ func TestImportTransactions(t *testing.T) {
 	}
 }
 
-// Бюджет 100, 50 транзакций по 10 параллельно — пройти должны ровно 10.
-// Без мьютекса на категорию воркеры одновременно видят «лимит не
-// превышен» и сохраняют больше.
+// бюджет 100, 50 трат по 10, пройти должны ровно 10
 func TestImportRespectsBudgetUnderConcurrency(t *testing.T) {
 	t.Parallel()
 	for run := 0; run < 20; run++ {
@@ -124,7 +122,7 @@ func TestImportRespectsBudgetUnderConcurrency(t *testing.T) {
 	}
 }
 
-// Параллельные одиночные AddTransaction тоже не должны превышать бюджет.
+// то же самое для обычного добавления
 func TestAddTransactionConcurrentBudget(t *testing.T) {
 	t.Parallel()
 	s := newTestService(nil)
@@ -145,8 +143,7 @@ func TestAddTransactionConcurrentBudget(t *testing.T) {
 	}
 }
 
-// slowExpenses тормозит подсчёт суммы по категории (шаг перед вставкой),
-// чтобы успеть отменить импорт.
+// медленное хранилище, чтобы успеть отменить импорт
 type slowExpenses struct {
 	*memory.ExpenseRepo
 	delay time.Duration
@@ -172,7 +169,6 @@ func TestImportCancelled(t *testing.T) {
 	for i := range txs {
 		cat := fmt.Sprintf("cat-%d", i%10)
 		txs[i] = domain.Transaction{Amount: 1, Category: cat, Date: day("2025-09-10")}
-		// бюджет нужен, чтобы сервис дошёл до SumByCategory
 		_ = budgets.Upsert(ctx, domain.Budget{Category: cat, Limit: 1e9})
 	}
 
@@ -186,11 +182,10 @@ func TestImportCancelled(t *testing.T) {
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("error = %v, want context.DeadlineExceeded", err)
 	}
-	// 1000 × 20мс / 4 воркера = 5с, а должны выйти почти сразу
+	// полностью было бы 5 секунд
 	if elapsed > 2*time.Second {
 		t.Errorf("import was not cancelled: took %s", elapsed)
 	}
-	// частичный результат: обработана только часть, отказов по данным нет
 	if sum.Total != 1000 || sum.Accepted >= 1000 || sum.Rejected != 0 {
 		t.Errorf("partial summary = total %d, accepted %d, rejected %d", sum.Total, sum.Accepted, sum.Rejected)
 	}
@@ -198,7 +193,7 @@ func TestImportCancelled(t *testing.T) {
 		t.Errorf("saved %d, summary says %d", got, sum.Accepted)
 	}
 
-	// producer, воркеры, коллектор — все должны завершиться
+	// горутины не должны остаться
 	deadline := time.Now().Add(2 * time.Second)
 	for runtime.NumGoroutine() > before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

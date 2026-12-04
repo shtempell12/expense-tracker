@@ -1,4 +1,4 @@
-// Package cache — Redis-кеш для Ledger.
+// Package cache - кеш в redis
 package cache
 
 import (
@@ -16,7 +16,6 @@ type Redis struct {
 	client *redis.Client
 }
 
-// Config читает REDIS_ADDR, REDIS_DB и REDIS_PASSWORD.
 func Config() (*redis.Options, error) {
 	opts := &redis.Options{
 		Addr:     "localhost:6379",
@@ -47,7 +46,7 @@ func New(ctx context.Context, opts *redis.Options) (*Redis, error) {
 	return &Redis{client: client}, nil
 }
 
-// Get возвращает значение и признак, найден ли ключ.
+// Get возвращает false если ключа нет
 func (r *Redis) Get(ctx context.Context, key string) ([]byte, bool, error) {
 	val, err := r.client.Get(ctx, key).Bytes()
 	if errors.Is(err, redis.Nil) {
@@ -67,7 +66,7 @@ func (r *Redis) Delete(ctx context.Context, keys ...string) error {
 	return r.client.Del(ctx, keys...).Err()
 }
 
-// DeletePrefix удаляет все ключи с данным префиксом (через SCAN, без KEYS).
+// DeletePrefix удаляет все ключи с таким началом
 func (r *Redis) DeletePrefix(ctx context.Context, prefix string) error {
 	iter := r.client.Scan(ctx, 0, prefix+"*", 100).Iterator()
 	var keys []string

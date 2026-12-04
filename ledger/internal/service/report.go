@@ -11,10 +11,7 @@ import (
 	"github.com/shtempell12/expense-tracker/ledger/internal/domain"
 )
 
-// GetReportSummary считает траты по категориям за [from, to] (YYYY-MM-DD),
-// процент выполнения бюджета и общий итог. Суммы по категориям считаются
-// параллельно (горутина на категорию). Результат кешируется по ключу
-// report:summary:<from>:<to>.
+// GetReportSummary строит отчет за период, сначала смотрит в кеш
 func (s *ledgerService) GetReportSummary(ctx context.Context, from, to string) (domain.ReportSummary, error) {
 	fromDate, err := time.Parse("2006-01-02", from)
 	if err != nil {
@@ -54,11 +51,7 @@ func (s *ledgerService) GetReportSummary(ctx context.Context, from, to string) (
 	return rep, nil
 }
 
-// SpentByCategory считает сумму трат за период по каждой категории.
-// Категории — те, по которым были траты, плюс категории с бюджетом.
-// Для каждой категории запускается своя горутина, пока они работают —
-// heartbeat пишет в лог. При отмене ctx горутины выходят как можно раньше,
-// а метод возвращает ошибку контекста.
+// SpentByCategory считает каждую категорию в своей горутине
 func (s *ledgerService) SpentByCategory(ctx context.Context, from, to time.Time, budgets []domain.Budget) (map[string]float64, error) {
 	cats, err := s.expenses.ListCategories(ctx, from, to)
 	if err != nil {
@@ -69,7 +62,7 @@ func (s *ledgerService) SpentByCategory(ctx context.Context, from, to time.Time,
 	stopHeartbeat := s.startHeartbeat(ctx, len(cats))
 	defer stopHeartbeat()
 
-	// каждая горутина пишет только в свою ячейку — гонок нет
+	// каждая горутина пишет только в свою ячейку
 	sums := make([]float64, len(cats))
 	errs := make([]error, len(cats))
 
@@ -113,9 +106,7 @@ func (s *ledgerService) sumCategory(ctx context.Context, cat string, from, to ti
 	return s.expenses.SumByCategoryInPeriod(ctx, cat, from, to)
 }
 
-// startHeartbeat запускает горутину, которая раз в s.heartbeat пишет
-// в лог, что идёт расчёт. Возвращает функцию остановки: она гасит тикер
-// и ждёт, пока горутина завершится.
+// пишет в лог что расчет еще идет, возвращает функцию остановки
 func (s *ledgerService) startHeartbeat(ctx context.Context, n int) func() {
 	done := make(chan struct{})
 	exited := make(chan struct{})

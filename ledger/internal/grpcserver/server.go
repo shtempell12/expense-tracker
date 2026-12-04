@@ -1,6 +1,4 @@
-// Package grpcserver — gRPC-обёртка над слоем сервиса Ledger.
-// Переводит protobuf-сообщения в доменные типы и обратно, а доменные
-// ошибки — в gRPC-статусы. Бизнес-логики здесь нет.
+// Package grpcserver - grpc сервер ledger
 package grpcserver
 
 import (
@@ -23,9 +21,7 @@ import (
 
 const dateLayout = "2006-01-02"
 
-// importMargin — насколько раньше дедлайна клиента прерываем импорт,
-// чтобы успеть отправить частичный результат до того, как клиент сам
-// оборвёт вызов.
+// заканчиваем импорт чуть раньше дедлайна, чтобы успеть вернуть результат
 const importMargin = 50 * time.Millisecond
 
 type Server struct {
@@ -103,9 +99,7 @@ func (s *Server) GetReportSummary(ctx context.Context, req *ledgerv1.ReportSumma
 	return resp, nil
 }
 
-// ImportTransactions — пакетный импорт через worker-pool сервиса.
-// Элементы с неверной датой отклоняются сразу, остальные уходят в сервис;
-// индексы ошибок в ответе — индексы во входном массиве.
+// плохие даты отклоняем сразу, остальное отдаем в сервис
 func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTransactionsRequest) (*ledgerv1.ImportTransactionsResponse, error) {
 	workers, err := checkWorkers(req.GetWorkers())
 	if err != nil {
@@ -114,7 +108,7 @@ func (s *Server) ImportTransactions(ctx context.Context, req *ledgerv1.ImportTra
 
 	items := req.GetTransactions()
 	txs := make([]domain.Transaction, 0, len(items))
-	indexes := make([]int, 0, len(items)) // indexes[i] — индекс txs[i] во входном массиве
+	indexes := make([]int, 0, len(items)) // indexes[i] - индекс txs[i] во входном массиве
 	var parseErrs []*ledgerv1.ImportError
 	for i, item := range items {
 		tx, err := transactionFromProto(item)
@@ -146,8 +140,6 @@ func (s *Server) ExportTransactionsCSV(ctx context.Context, req *ledgerv1.Export
 	return &ledgerv1.CSVFile{Data: buf.Bytes(), Rows: int32(n)}, nil
 }
 
-// ImportTransactionsCSV — импорт CSV-файла. При таймауте, как и в
-// ImportTransactions, частичный результат уходит в details статуса.
 func (s *Server) ImportTransactionsCSV(ctx context.Context, req *ledgerv1.ImportTransactionsCSVRequest) (*ledgerv1.ImportTransactionsResponse, error) {
 	workers, err := checkWorkers(req.GetWorkers())
 	if err != nil {
@@ -175,8 +167,6 @@ func checkWorkers(w int32) (int, error) {
 	return workers, nil
 }
 
-// withImportMargin сокращает дедлайн на importMargin, чтобы успеть вернуть
-// частичный результат до того, как клиент сам оборвёт вызов.
 func withImportMargin(ctx context.Context) (context.Context, context.CancelFunc) {
 	if dl, ok := ctx.Deadline(); ok && time.Until(dl) > 2*importMargin {
 		return context.WithDeadline(ctx, dl.Add(-importMargin))
@@ -184,8 +174,7 @@ func withImportMargin(ctx context.Context) (context.Context, context.CancelFunc)
 	return ctx, func() {}
 }
 
-// importStatus — статус ошибки импорта; при таймауте/отмене в details
-// кладётся частичный результат.
+// при таймауте кладем в ошибку то что успели сохранить
 func importStatus(op string, err error, partial *ledgerv1.ImportTransactionsResponse) error {
 	st := status.Convert(toStatus(op, err))
 	if st.Code() == codes.DeadlineExceeded || st.Code() == codes.Canceled {
@@ -225,7 +214,7 @@ func mergeImport(total int, sum domain.ImportSummary, indexes []int, parseErrs [
 	}
 }
 
-// transactionFromProto: пустая дата — сегодня, иначе YYYY-MM-DD.
+// если даты нет, берем сегодня
 func transactionFromProto(req *ledgerv1.CreateTransactionRequest) (domain.Transaction, error) {
 	date := time.Now()
 	if req.GetDate() != "" {
@@ -253,7 +242,6 @@ func transactionToProto(t domain.Transaction) *ledgerv1.Transaction {
 	}
 }
 
-// validationErrors — ошибки неверных входных данных.
 var validationErrors = []error{
 	domain.ErrInvalidAmount,
 	domain.ErrInvalidLimit,
@@ -264,9 +252,7 @@ var validationErrors = []error{
 	domain.ErrInvalidCSV,
 }
 
-// toStatus переводит ошибку сервиса в gRPC-статус:
-// невалидные данные → InvalidArgument, превышение бюджета → FailedPrecondition,
-// таймаут → DeadlineExceeded, отмена → Canceled, остальное → Internal.
+// перевод ошибок в коды grpc
 func toStatus(op string, err error) error {
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
