@@ -73,8 +73,11 @@ function setupConnection() {
 function login_() {
   var p = props_();
   var res = request_('post', '/api/auth/login', { email: p.getProperty('EMAIL'), password: p.getProperty('PASSWORD') }, false);
-  if (res.code === 200) {
+  if (res.code === 200 && res.body && res.body.access_token) {
     p.setProperty('TOKEN', res.body.access_token);
+  } else if (res.code === 200) {
+    res.code = 0;
+    res.error = 'в ответе нет токена';
   }
   return res;
 }
@@ -88,7 +91,8 @@ function request_(method, path, payload, auth, retried) {
   var options = {
     method: method,
     muteHttpExceptions: true,
-    headers: {}
+    // чтобы бесплатные туннели (pinggy, ngrok) не отдавали свою страницу-заглушку
+    headers: { 'X-Pinggy-No-Screen': 'true', 'ngrok-skip-browser-warning': 'true' }
   };
   if (payload !== undefined && payload !== null) {
     options.contentType = 'application/json';
@@ -103,7 +107,12 @@ function request_(method, path, payload, auth, retried) {
   var code = resp.getResponseCode();
   var text = resp.getContentText();
   var body = null;
-  try { body = JSON.parse(text); } catch (e) { body = text; }
+  try {
+    body = JSON.parse(text);
+  } catch (e) {
+    // пришел не json, значит ответил не наш api (туннель упал или адрес неверный)
+    return { code: code, body: null, error: 'API ответил не JSON (HTTP ' + code + '). Проверьте адрес и что туннель запущен' };
+  }
 
   if (auth && code === 401 && !retried) {
     p.deleteProperty('TOKEN');
