@@ -154,7 +154,7 @@ func TestImportTransactions(t *testing.T) {
 	c.SetBudget(ctx, &ledgerv1.CreateBudgetRequest{Category: "еда", Limit: 1000})
 
 	resp, err := c.ImportTransactions(ctx, &ledgerv1.ImportTransactionsRequest{
-		Workers: 3,
+		Workers: 1, // чтобы порядок был постоянным
 		Transactions: []*ledgerv1.CreateTransactionRequest{
 			{Amount: 450, Category: "еда", Date: "2025-09-10"},
 			{Amount: 0, Category: "еда", Date: "2025-09-10"},
@@ -251,7 +251,8 @@ func TestCSV(t *testing.T) {
 	c.SetBudget(ctx, &ledgerv1.CreateBudgetRequest{Category: "еда", Limit: 500})
 
 	resp, err := c.ImportTransactionsCSV(ctx, &ledgerv1.ImportTransactionsCSVRequest{
-		Data: []byte("date;category;amount;description\n10.09.2025;еда;300;обед\n2025-09-11;кафе;abc;\n2025-09-12;еда;300;\n"),
+		Workers: 1,
+		Data:    []byte("date;category;amount;description\n10.09.2025;еда;300;обед\n2025-09-11;кафе;abc;\n2025-09-12;еда;300;\n"),
 	})
 	if err != nil {
 		t.Fatal(err)
