@@ -1,7 +1,53 @@
-# expense-tracker
+# Система аналитики личных трат (expense-tracker)
 
-Учёт личных трат: Gateway (HTTP) → Ledger (gRPC, бизнес-логика) →
-PostgreSQL + Redis, Auth (gRPC) выдаёт JWT. Всё разворачивается через Docker Compose.
+**Автор:** Марат Кубатаев
+
+Микросервисное приложение для учёта и анализа личных финансов: траты и бюджеты
+по категориям, проверка лимитов, отчёты за период, импорт и экспорт CSV,
+Google Таблицы как интерфейс. Gateway (HTTP, JWT) → Ledger (gRPC, бизнес-логика)
+→ PostgreSQL + Redis, Auth (gRPC) выдаёт JWT. Всё разворачивается через Docker Compose.
+
+```
+Google Таблица / curl / Swagger UI
+            │ HTTP + JWT
+            ▼
+   gateway :8080 ── проверка JWT, DTO, коды ошибок
+     │gRPC          │gRPC
+     ▼              ▼
+ ledger :50051    auth :50052 ── регистрация, логин, JWT
+  │       │         │
+  ▼       ▼         ▼
+ Redis  PostgreSQL ◄┘  (транзакции, бюджеты, пользователи)
+ (кеш)
+```
+
+### Структура репозитория
+
+| Путь | Что там |
+|---|---|
+| `gateway/` | HTTP API: роутер, middleware (логи, таймаут, JWT), DTO, gRPC-клиенты, Swagger |
+| `ledger/` | бизнес-сервис: domain → repository (pg, memory) → service → grpcserver; миграции Goose |
+| `auth/` | регистрация и логин, bcrypt, выпуск JWT; свои миграции |
+| `proto/` | gRPC-контракты `ledger/v1`, `auth/v1` |
+| `sheets/Code.gs` | Google Apps Script для таблицы-интерфейса |
+| `docker-compose.yml`, `Makefile`, `.env.example` | развёртывание и управление |
+| `gateway/README_DEPLOY.md` | запуск на виртуальной машине |
+| `examples/bank.csv` | пример CSV-выгрузки для импорта |
+
+### Соответствие критериям итогового проекта
+
+| Критерий | Где смотреть |
+|---|---|
+| Репозиторий и запуск | «Быстрый старт», `docker-compose.yml`, `.env.example`, Swagger `/docs` |
+| Базовое API | `gateway/internal/api`, раздел ДЗ 4 |
+| PostgreSQL + миграции | `ledger/migrations`, `auth/migrations`, разделы ДЗ 7, 11 |
+| Бизнес-правило, отчёт, CSV-экспорт | 409 при превышении бюджета, `GET /api/reports/summary`, `GET /api/transactions/export.csv` |
+| Тестирование | `make test`, `cover.out`, раздел «Тесты и покрытие» в конце |
+| Redis-кеш отчёта | раздел «Redis (NoSQL)» в конце, заголовок `X-Cache` |
+| gRPC-разделение | `proto/`, `ledger/internal/grpcserver`, раздел ДЗ 12 |
+| JWT-авторизация | `auth/`, `gateway/internal/auth`, раздел «JWT-авторизация» |
+| Google Таблицы | `sheets/Code.gs`, раздел «Google Таблицы» |
+| CSV-импорт и bulk | `POST /api/transactions/import.csv`, `POST /api/transactions/bulk` (ДЗ 10) |
 
 ## Быстрый старт
 
@@ -1023,3 +1069,48 @@ Google Таблица ──Apps Script (UrlFetchApp)──► https://xxxx.tryc
    возвращает те же цифры, повторный запрос — `X-Cache: HIT`.
 
 Пример таблицы: _ссылка на таблицу (доступ «читатель»)_ — добавить после настройки.
+
+## Redis (NoSQL)
+
+Redis — кеш в сервисе Ledger. Подключение: `ledger/internal/cache/cache.go`
+(`github.com/redis/go-redis/v9`), использование: `ledger/internal/service`.
+
+| Ключ | Что лежит | TTL | Когда сбрасывается |
+|---|---|---|---|
+| `report:summary:<from>:<to>` | JSON готового отчёта за период | 30 с | новая трата, импорт, изменение бюджета (удаление по префиксу через `SCAN`) |
+| `budgets:all` | JSON списка бюджетов | 30 с | изменение бюджета |
+
+- Если Redis недоступен, Ledger работает без кеша: в логе
+  `redis unavailable, cache disabled`, запросы идут в PostgreSQL.
+- Попадание и промах видны и в логах (`report 2026-12-01..2026-12-31: cache hit/miss`,
+  `budgets: cache hit/miss`), и в ответе (`X-Cache: HIT | MISS`).
+
+```bash
+curl -si -H "Authorization: Bearer $TOKEN" "localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31" | grep X-Cache   # MISS
+curl -si -H "Authorization: Bearer $TOKEN" "localhost:8080/api/reports/summary?from=2026-12-01&to=2026-12-31" | grep X-Cache   # HIT
+docker compose logs ledger | grep cache
+docker compose exec redis redis-cli --scan --pattern 'report:*'
+docker compose exec redis redis-cli TTL report:summary:2026-12-01:2026-12-31
+```
+
+## Тесты и покрытие
+
+```bash
+make test     # go test ./... во всех сервисах
+make cover    # cover.out + cover.html, итог в консоли
+# с интеграционными тестами PostgreSQL (таблицы тестовой базы очищаются):
+TEST_DATABASE_URL=postgres://postgres:postgres@localhost:5432/cashapp_test?sslmode=disable make cover
+```
+
+Все тесты гоняются с `-race`. `cover.out` в репозитории сгенерирован так (с
+PostgreSQL), общее покрытие без сгенерированного gRPC-кода — 83.9%.
+
+| Пакет | Что проверяется | Покрытие |
+|---|---|---|
+| `ledger/internal/domain` | table-driven валидация транзакций и бюджетов | 100% |
+| `ledger/internal/service` | бюджет, отчёт (конкурентный расчёт, отмена, утечки горутин), кеш hit/miss, worker-pool без гонок, CSV | 93% |
+| `ledger/internal/repository/pg` | SQL против настоящего PostgreSQL | 89% |
+| `ledger/internal/grpcserver` | все gRPC-методы через bufconn, маппинг ошибок в коды | 98% |
+| `auth/...` | валидация, bcrypt, JWT, коды gRPC, SQL | 88–100% |
+| `gateway/internal/api` | HTTP-хендлеры против фейковых Ledger/Auth: коды, JSON-ошибки, JWT на каждом эндпоинте, gRPC→HTTP, таймауты, CSV, спецификация = роутер | 99% |
+| `gateway/internal/auth` | проверка JWT: подпись, `alg=none`, истёкший, чужой секрет | 100% |

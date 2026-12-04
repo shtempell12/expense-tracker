@@ -11,12 +11,13 @@ AUTH_MIGRATIONS := auth/migrations
 AUTH_TABLE := auth_goose_db_version
 BIN        := bin
 
-.PHONY: help build test proto migrate-up migrate-down migrate-down-auth migrate-status \
+.PHONY: help build test cover proto migrate-up migrate-down migrate-down-auth migrate-status \
         compose-up compose-down compose-ps tunnel tunnel-url tunnel-down logs run-ledger run-auth run-gateway clean
 
 help:
 	@echo "make build          - собрать bin/gateway и bin/ledger"
-	@echo "make test           - go test ./... в обоих модулях"
+	@echo "make test           - go test ./... во всех модулях"
+	@echo "make cover          - cover.out и cover.html по всем сервисам"
 	@echo "make proto          - сгенерировать gRPC-код в ledger и gateway"
 	@echo "make migrate-up     - поднять db в compose и применить миграции Goose"
 	@echo "make migrate-down   - откатить последнюю миграцию"
@@ -34,6 +35,15 @@ test:
 	cd ledger && go test ./...
 	cd auth && go test ./...
 	cd gateway && go test ./...
+
+# общий отчёт покрытия: cover.out (без сгенерированного gRPC-кода и main)
+# и cover.html; для тестов PostgreSQL задайте TEST_DATABASE_URL
+cover:
+	go test -race -coverprofile=cover.raw ./ledger/... ./auth/... ./gateway/...
+	grep -vE '/(ledger|auth)/v1/|/cmd/|expense-tracker/gateway/main.go' cover.raw > cover.out
+	rm -f cover.raw
+	go tool cover -func=cover.out | tail -1
+	go tool cover -html=cover.out -o cover.html
 
 proto:
 	protoc -I ./proto \

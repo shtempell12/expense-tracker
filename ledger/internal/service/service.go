@@ -115,7 +115,11 @@ func (s *ledgerService) SetBudget(ctx context.Context, b domain.Budget) (domain.
 func (s *ledgerService) ListBudgets(ctx context.Context) ([]domain.Budget, error) {
 	var list []domain.Budget
 	if s.cacheGet(ctx, budgetsKey, &list) {
+		s.logf("budgets: cache hit")
 		return list, nil
+	}
+	if s.cache != nil {
+		s.logf("budgets: cache miss")
 	}
 	list, err := s.budgets.List(ctx)
 	if err != nil {
