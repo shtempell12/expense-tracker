@@ -177,6 +177,17 @@ docker compose exec redis redis-cli --scan
 docker compose exec redis redis-cli TTL report:summary:2026-12-01:2026-12-31
 ```
 
+Что получается в логах, если два раза запросить отчёт и два раза список бюджетов:
+
+```
+ledger: connected to Redis redis:6379 (db 0)
+report 2026-12-01..2026-12-31: cache miss
+report 2026-12-01..2026-12-31: cache hit
+budgets: cache miss
+budgets: cache hit
+```
+
+Настройки берутся из `REDIS_ADDR`, `REDIS_DB` и `REDIS_PASSWORD`.
 Если Redis не запущен, всё работает без кеша.
 
 ## Google Таблица
