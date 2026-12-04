@@ -1035,7 +1035,20 @@ Google Таблица ──Apps Script (UrlFetchApp)──► https://xxxx.tryc
    curl https://xxxx.trycloudflare.com/ping
    ```
 
-   Туннель — Cloudflare Quick Tunnel (сервис `tunnel` в compose, профиль
+   Если `make tunnel` не даёт рабочий адрес (в логах `docker compose logs tunnel`
+   есть `TLS handshake with edge error` — у некоторых провайдеров cloudflared
+   блокируется), используйте запасной туннель Pinggy по SSH (порт 443, без регистрации):
+
+   ```bash
+   make tunnel-ssh    # → https://xxxx.free.pinggy.net
+   curl https://xxxx.free.pinggy.net/ping
+   ```
+
+   Он работает, пока команда запущена в терминале (Ctrl+C — остановить).
+   Бесплатный туннель живёт 60 минут: после этого запустите заново и обновите
+   адрес в таблице через «Настроить подключение».
+
+   Основной туннель — Cloudflare Quick Tunnel (сервис `tunnel` в compose, профиль
    `public`). Регистрация не нужна, адрес меняется при каждом запуске. Узнать
    текущий адрес: `make tunnel-url`, остановить: `make tunnel-down`. На VM с
    публичным IP туннель не нужен, подойдёт `http://<VM_IP>:8080`

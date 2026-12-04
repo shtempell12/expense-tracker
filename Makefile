@@ -12,7 +12,7 @@ AUTH_TABLE := auth_goose_db_version
 BIN        := bin
 
 .PHONY: help build test cover proto migrate-up migrate-down migrate-down-auth migrate-status \
-        compose-up compose-down compose-ps tunnel tunnel-url tunnel-down logs run-ledger run-auth run-gateway clean
+        compose-up compose-down compose-ps tunnel tunnel-ssh tunnel-url tunnel-down logs run-ledger run-auth run-gateway clean
 
 help:
 	@echo "make build          - собрать bin/gateway и bin/ledger"
@@ -25,6 +25,7 @@ help:
 	@echo "make compose-down   - остановить стенд"
 	@echo "make logs           - логи gateway, ledger, auth и db"
 	@echo "make tunnel         - публичный адрес API для Google Таблиц (cloudflared)"
+	@echo "make tunnel-ssh     - то же через Pinggy по SSH (если cloudflared заблокирован)"
 
 build:
 	cd ledger && CGO_ENABLED=0 go build -ldflags "-s -w" -o ../$(BIN)/ledger ./cmd/ledger
@@ -91,6 +92,12 @@ tunnel:
 		url=$$(docker compose logs tunnel 2>/dev/null | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1); \
 		if [ -n "$$url" ]; then echo "публичный адрес API: $$url"; exit 0; fi; sleep 1; \
 	done; echo "адрес не появился, смотрите: docker compose logs tunnel"; exit 1
+
+# запасной вариант, если Cloudflare недоступен (у некоторых провайдеров cloudflared режется):
+# туннель Pinggy по SSH через порт 443, без регистрации. Адрес https://xxxx.free.pinggy.net
+# появится в выводе. Бесплатный туннель живёт 60 минут; работает, пока команда запущена (Ctrl+C).
+tunnel-ssh:
+	ssh -p 443 -o StrictHostKeyChecking=accept-new -o ServerAliveInterval=30 -R0:localhost:$${GATEWAY_PORT:-8080} a.pinggy.io
 
 tunnel-url:
 	@docker compose logs tunnel 2>/dev/null | grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' | tail -1
