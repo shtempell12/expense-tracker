@@ -1,22 +1,12 @@
-/**
- * Google Таблица как интерфейс к Expense Tracker API.
- *
- * Листы (создаются сами пунктом меню «Траты → Подготовить листы»):
- *   Транзакции — Дата | Категория | Сумма | Описание | Статус
- *   Бюджеты    — Категория | Лимит | Статус
- *   Отчёт      — заполняется из GET /api/reports/summary
- *   Из системы — все траты из базы (GET /api/transactions)
- *
- * Скрипт логинится в API (POST /api/auth/login), хранит JWT в свойствах
- * пользователя и при 401 перелогинивается сам.
- */
+// скрипт для google таблицы, работает с api expense-tracker
+// листы: Транзакции, Бюджеты, Отчёт, Из системы
 
 var SHEET_TX = 'Транзакции';
 var SHEET_BUDGETS = 'Бюджеты';
 var SHEET_REPORT = 'Отчёт';
 var SHEET_ALL = 'Из системы';
 
-// ---------- меню ----------
+// меню
 
 function onOpen() {
   SpreadsheetApp.getUi()
@@ -37,7 +27,7 @@ function onOpen() {
     .addToUi();
 }
 
-// ---------- настройки и авторизация ----------
+// настройки и логин
 
 function props_() {
   return PropertiesService.getUserProperties();
@@ -63,7 +53,7 @@ function setupConnection() {
   });
   p.deleteProperty('TOKEN');
 
-  // пробуем войти, если пользователя нет — регистрируем
+  // если такого юзера нет, регистрируем
   var res = login_();
   if (res.code === 401) {
     var reg = request_('post', '/api/auth/register', { email: p.getProperty('EMAIL'), password: p.getProperty('PASSWORD') }, false);
@@ -89,10 +79,7 @@ function login_() {
   return res;
 }
 
-/**
- * HTTP-запрос к API. Возвращает {code, body, error}.
- * auth = true — с токеном; при 401 один раз перелогинивается и повторяет.
- */
+// запрос к api, если 401 то логинимся заново
 function request_(method, path, payload, auth, retried) {
   var p = props_();
   var base = p.getProperty('API_URL');
@@ -134,7 +121,7 @@ function checkConnection() {
     '/api/budgets (с токеном): ' + budgets.code + (budgets.error ? ' ' + budgets.error : ' ок'));
 }
 
-// ---------- листы ----------
+// листы
 
 function sheet_(name, header) {
   var ss = SpreadsheetApp.getActive();
@@ -171,9 +158,9 @@ function toNumber_(v) {
   return Number(String(v).replace(/\s/g, '').replace(',', '.'));
 }
 
-// ---------- транзакции ----------
+// транзакции
 
-/** Строки «Транзакций» с заполненными данными и пустым статусом. */
+// строки которые еще не отправлены
 function pendingRows_() {
   var sh = sheet_(SHEET_TX);
   var last = sh.getLastRow();
@@ -192,7 +179,7 @@ function pendingRows_() {
   return { sheet: sh, rows: rows };
 }
 
-/** Все новые строки одним запросом POST /api/transactions/bulk. */
+// отправка всех новых строк через bulk
 function sendTransactions() {
   var p = pendingRows_();
   if (p.rows.length === 0) {
@@ -220,7 +207,7 @@ function sendTransactions() {
     (res.code === 504 ? ' (таймаут, отправьте ещё раз)' : ''), 'Транзакции', 5);
 }
 
-/** Одна строка через POST /api/transactions (для автоотправки). */
+// отправка одной строки
 function sendRow_(sheet, row) {
   var r = sheet.getRange(row, 1, 1, 5).getValues()[0];
   if (r[0] === '' || r[1] === '' || r[2] === '' || r[4] !== '') return;
@@ -235,7 +222,7 @@ function sendRow_(sheet, row) {
   }
 }
 
-// ---------- бюджеты ----------
+// бюджеты
 
 function sendBudgets() {
   var sh = sheet_(SHEET_BUDGETS);
@@ -260,7 +247,7 @@ function sendBudgets() {
   SpreadsheetApp.getActive().toast('Сохранено бюджетов: ' + ok, 'Бюджеты', 5);
 }
 
-// ---------- отчёт ----------
+// отчет
 
 function reportCurrentMonth() {
   var now = new Date();
@@ -312,7 +299,7 @@ function writeReport_(from, to) {
   sh.getRange(7, 4, rows.length, 1).setNumberFormat('0%');
   sh.getRange(7, 5, rows.length, 1).setNumberFormat('#,##0.00');
 
-  // подсветка: бюджет выбран больше чем на 80% — жёлтым, превышен — красным
+  // больше 80% желтым, больше 100% красным
   rows.forEach(function (r, i) {
     if (r[3] === '') return;
     var color = r[3] >= 1 ? '#ffcdd2' : (r[3] >= 0.8 ? '#fff9c4' : null);
@@ -350,13 +337,9 @@ function loadAllTransactions() {
   SpreadsheetApp.getActive().toast('Загружено трат: ' + res.body.length);
 }
 
-// ---------- автоотправка ----------
+// автоотправка
 
-/**
- * Устанавливаемый триггер на редактирование (простой onEdit не может ходить
- * в интернет). Как только в строке «Транзакций» заполнены дата, категория и
- * сумма, строка уходит в API, в «Статус» пишется результат.
- */
+// простой onEdit не может делать запросы, поэтому ставим триггер
 function enableAutoSend() {
   disableAutoSend();
   ScriptApp.newTrigger('onEditSend').forSpreadsheet(SpreadsheetApp.getActive()).onEdit().create();
